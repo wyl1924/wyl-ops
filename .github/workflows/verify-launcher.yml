@@ -26,10 +26,25 @@ jobs:
           export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
           image='system-images;android-34;google_apis;x86_64'
           sdkmanager --install 'emulator' "$image" > "$RUNNER_TEMP/setup.log" || { tail -c 1200 "$RUNNER_TEMP/setup.log"; exit 1; }
-          echo no | avdmanager create avd -n icon -k "$image" --device pixel_6
-          emulator -avd icon -no-window -gpu swiftshader_indirect -no-audio -no-boot-anim -no-snapshot -no-metrics -no-skin </dev/null > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          export ANDROID_USER_HOME="$HOME/.android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | avdmanager create avd -n icon -k "$image" --device pixel_6 --path "$ANDROID_AVD_HOME/icon.avd"
+          if [[ ! -f "$ANDROID_AVD_HOME/icon.ini" ]]; then
+            printf 'avd.ini.encoding=UTF-8\npath=%s/icon.avd\ntarget=android-34\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/icon.ini"
+          fi
+          test -s "$ANDROID_AVD_HOME/icon.avd/config.ini"
+          emulator -list-avds
+          adb start-server
+          emulator -avd icon -no-window -gpu swiftshader -noaudio -no-boot-anim -no-snapshot -camera-back none </dev/null > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          emulator_pid=$!
           trap 'tail -35 "$RUNNER_TEMP/emulator.log"' ERR
-          timeout 150 adb wait-for-device
+          for i in {1..90}; do
+            kill -0 "$emulator_pid"
+            if adb devices | grep -q 'emulator-'; then break; fi
+            sleep 1
+          done
+          timeout 30 adb wait-for-device
           for i in {1..100}; do
             if [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]]; then break; fi
             sleep 2
@@ -72,7 +87,7 @@ jobs:
           sleep 5
           adb exec-out screencap -p > shots/open.png
           adb shell pidof cn.wyl.ops
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: launcher
