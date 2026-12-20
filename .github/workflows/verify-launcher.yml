@@ -58,34 +58,25 @@ jobs:
           adb shell input keyevent 82
           adb shell input keyevent KEYCODE_HOME
           sleep 5
-          inspect_app() {
+          check_app() {
             adb shell dumpsys package cn.wyl.ops | grep -E 'versionName=|versionCode=|firstInstallTime=|lastUpdateTime='
-            adb shell am start -W -a android.settings.APPLICATION_DETAILS_SETTINGS -d package:cn.wyl.ops
+            adb shell input keyevent KEYCODE_HOME
             sleep 3
-            adb exec-out screencap -p > "shots/$1-settings.png"
-            adb shell input keyevent KEYCODE_HOME
-            sleep 2
-            adb shell input swipe 540 2100 540 270 450
-            sleep 2
-            adb exec-out screencap -p > "shots/$1-drawer.png"
-            adb shell uiautomator dump /sdcard/view.xml
-            adb exec-out cat /sdcard/view.xml > "shots/$1.xml"
-            adb shell input keyevent KEYCODE_HOME
-            sleep 2
+            adb exec-out screencap -p > "shots/$1-home.png"
+            adb logcat -c
+            adb shell am start -W -n cn.wyl.ops/.MainActivity -a android.intent.action.MAIN -c android.intent.category.LAUNCHER || true
+            sleep 8
+            adb logcat -b crash -d -t 100 | tail -65 || true
+            adb logcat -d 'AndroidRuntime:E' 'ActivityTaskManager:I' 'chromium:E' 'ActivityManager:I' '*:S' | grep -E 'cn.wyl|AndroidRuntime|chromium' | tail -65 || true
+            adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp' || true
+            adb shell pidof cn.wyl.ops || true
+            adb exec-out screencap -p > "shots/$1-open.png"
           }
           adb install original.apk
-          inspect_app before
+          check_app original
+          adb shell am force-stop cn.wyl.ops
           adb install -r updated.apk
-          inspect_app after
-          adb shell input swipe 540 2100 540 270 450
-          sleep 2
-          adb shell input swipe 540 1940 540 350 600
-          sleep 2
-          adb exec-out screencap -p > shots/after-bottom.png
-          adb shell input keyevent KEYCODE_HOME
-          adb shell monkey -p cn.wyl.ops -c android.intent.category.LAUNCHER 1
-          sleep 5
-          adb exec-out screencap -p > shots/open.png
+          check_app updated
           adb shell pidof cn.wyl.ops
       - uses: actions/upload-artifact@v6
         if: always()
