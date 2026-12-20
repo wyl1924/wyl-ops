@@ -1,0 +1,269 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		074C028DC90FF1511C6E4020 /* Citadel in Frameworks */ = {isa = PBXBuildFile; productRef = F6897F94E259D827E375DF98 /* Citadel */; };
+		29E88579B414621A08D8B500 /* WylOpsCore in Frameworks */ = {isa = PBXBuildFile; productRef = 6BF95734395169D3B729618A /* WylOpsCore */; };
+		2C6A711025DF0B735F36BBCA /* WylOpsApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70B6031C762B770FACC2DF71 /* WylOpsApp.swift */; };
+		80A5F5ACC5B266938553DF09 /* CitadelSshProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13CE3E2D07F5F7650AD2AB78 /* CitadelSshProvider.swift */; };
+		9681202D0E4EEDA9E0026DE6 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 21BC9D5F1FC077699F07C1AB /* Assets.xcassets */; };
+		B9711912FC61012F5D179EC1 /* WebViewHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3E0C3EF87ADA6A95A262446 /* WebViewHost.swift */; };
+		CF3F060C5ADB499A9C3DE642 /* web in Resources */ = {isa = PBXBuildFile; fileRef = 7537E85392BBE46514737DE1 /* web */; };
+		F4BC0D146D4ECBC642C49D52 /* DocumentPickerBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7FCE666DCAB4197BA32D7ACD /* DocumentPickerBridge.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		13CE3E2D07F5F7650AD2AB78 /* CitadelSshProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CitadelSshProvider.swift; sourceTree = "<group>"; };
+		21BC9D5F1FC077699F07C1AB /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		586ACCF51C3028C4B7A1562A /* WylOps.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = WylOps.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		70B6031C762B770FACC2DF71 /* WylOpsApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WylOpsApp.swift; sourceTree = "<group>"; };
+		7537E85392BBE46514737DE1 /* web */ = {isa = PBXFileReference; lastKnownFileType = folder; name = web; path = WylOpsApp/Resources/web; sourceTree = SOURCE_ROOT; };
+		7FCE666DCAB4197BA32D7ACD /* DocumentPickerBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DocumentPickerBridge.swift; sourceTree = "<group>"; };
+		B3E0C3EF87ADA6A95A262446 /* WebViewHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebViewHost.swift; sourceTree = "<group>"; };
+		BB7754004A95081FDE3E1C1C /* WylOpsCore */ = {isa = PBXFileReference; lastKnownFileType = folder; name = WylOpsCore; path = WylOpsCore; sourceTree = SOURCE_ROOT; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		20096151D9CBB469FBE12760 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				29E88579B414621A08D8B500 /* WylOpsCore in Frameworks */,
+				074C028DC90FF1511C6E4020 /* Citadel in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		28C6A3EC63EBEE8F2CCF778C /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				586ACCF51C3028C4B7A1562A /* WylOps.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		5A3F4A576BB4CC343D60C795 /* Packages */ = {
+			isa = PBXGroup;
+			children = (
+				BB7754004A95081FDE3E1C1C /* WylOpsCore */,
+			);
+			name = Packages;
+			sourceTree = "<group>";
+		};
+		99879CC2E5E5A43F96BD15FF /* Sources */ = {
+			isa = PBXGroup;
+			children = (
+				13CE3E2D07F5F7650AD2AB78 /* CitadelSshProvider.swift */,
+				7FCE666DCAB4197BA32D7ACD /* DocumentPickerBridge.swift */,
+				B3E0C3EF87ADA6A95A262446 /* WebViewHost.swift */,
+				70B6031C762B770FACC2DF71 /* WylOpsApp.swift */,
+			);
+			name = Sources;
+			path = WylOpsApp/Sources;
+			sourceTree = "<group>";
+		};
+		B4D5CC63C41AABD626210325 /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				21BC9D5F1FC077699F07C1AB /* Assets.xcassets */,
+			);
+			name = Resources;
+			path = WylOpsApp/Resources;
+			sourceTree = "<group>";
+		};
+		EEBE4BA83D138DA57A9C8114 = {
+			isa = PBXGroup;
+			children = (
+				7537E85392BBE46514737DE1 /* web */,
+				5A3F4A576BB4CC343D60C795 /* Packages */,
+				B4D5CC63C41AABD626210325 /* Resources */,
+				99879CC2E5E5A43F96BD15FF /* Sources */,
+				28C6A3EC63EBEE8F2CCF778C /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		A1B60E4747DEF6EC1B422068 /* WylOps */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 8DBBA229E71FE22EE96A17EF /* Build configuration list for PBXNativeTarget "WylOps" */;
+			buildPhases = (
+				0F243BF2B92575529BFC63C4 /* Sources */,
+				C78250A5F654472B2CBC815C /* Resources */,
+				20096151D9CBB469FBE12760 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = WylOps;
+			packageProductDependencies = (
+				6BF95734395169D3B729618A /* WylOpsCore */,
+				F6897F94E259D827E375DF98 /* Citadel */,
+			);
+			productName = WylOps;
+			productReference = 586ACCF51C3028C4B7A1562A /* WylOps.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		9FC5F6C7616403DC528F0D73 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1540;
+				TargetAttributes = {
+				};
+			};
+			buildConfigurationList = B776477D3267D27199774CA6 /* Build configuration list for PBXProject "WylOps" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = EEBE4BA83D138DA57A9C8114;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				DCEB1623404B4053264FAE8D /* XCRemoteSwiftPackageReference "Citadel" */,
+				18A8C6DC6B44D96A215F508C /* XCLocalSwiftPackageReference "WylOpsCore" */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 28C6A3EC63EBEE8F2CCF778C /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				A1B60E4747DEF6EC1B422068 /* WylOps */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		C78250A5F654472B2CBC815C /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				9681202D0E4EEDA9E0026DE6 /* Assets.xcassets in Resources */,
+				CF3F060C5ADB499A9C3DE642 /* web in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		0F243BF2B92575529BFC63C4 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				80A5F5ACC5B266938553DF09 /* CitadelSshProvider.swift in Sources */,
+				F4BC0D146D4ECBC642C49D52 /* DocumentPickerBridge.swift in Sources */,
+				B9711912FC61012F5D179EC1 /* WebViewHost.swift in Sources */,
+				2C6A711025DF0B735F36BBCA /* WylOpsApp.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		00A1F6774792145E7C16D246 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				INFOPLIST_FILE = WylOpsApp/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				PRODUCT_BUNDLE_IDENTIFIER = cn.wyl.ops;
+				SWIFT_VERSION = 5.10;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		679F3196A3B012F4505C596F /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				SDKROOT = iphoneos;
+			};
+			name = Debug;
+		};
+		6F39467A1A4A89B14E8BDCF9 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				SDKROOT = iphoneos;
+			};
+			name = Release;
+		};
+		D44EAC3A6108FF4D9A675B2C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				INFOPLIST_FILE = WylOpsApp/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				PRODUCT_BUNDLE_IDENTIFIER = cn.wyl.ops;
+				SWIFT_VERSION = 5.10;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		8DBBA229E71FE22EE96A17EF /* Build configuration list for PBXNativeTarget "WylOps" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D44EAC3A6108FF4D9A675B2C /* Debug */,
+				00A1F6774792145E7C16D246 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		B776477D3267D27199774CA6 /* Build configuration list for PBXProject "WylOps" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				679F3196A3B012F4505C596F /* Debug */,
+				6F39467A1A4A89B14E8BDCF9 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		18A8C6DC6B44D96A215F508C /* XCLocalSwiftPackageReference "WylOpsCore" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = WylOpsCore;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		DCEB1623404B4053264FAE8D /* XCRemoteSwiftPackageReference "Citadel" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/orlandos-nl/Citadel.git";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 0.7.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		6BF95734395169D3B729618A /* WylOpsCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = WylOpsCore;
+		};
+		F6897F94E259D827E375DF98 /* Citadel */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = DCEB1623404B4053264FAE8D /* XCRemoteSwiftPackageReference "Citadel" */;
+			productName = Citadel;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 9FC5F6C7616403DC528F0D73 /* Project object */;
+}

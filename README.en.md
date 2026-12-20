@@ -8,7 +8,33 @@ You can group servers by project and environment. When you connect to a Linux se
 
 ![The server list on the left, SSH terminal in the middle and host metrics on the right](screenshots/terminal.png)
 
-This repository contains documentation and 25 screenshots from the macOS app. Host addresses, account names and some file paths have been hidden. Source code and installers are not available here.
+The repository contains the [frontend](src/), [desktop client](desktop/), [Android](android/), [iOS](ios/) and [HarmonyOS NEXT](harmonyos/) projects, and [tests](tests/). The 25 screenshots on this page come from the macOS client. Host addresses, account names and some file paths are hidden.
+
+## Run the desktop app from source
+
+Install Node.js 22.12 or later, npm and the system OpenSSH client. Run these commands from the project root. The macOS build was tested with Node.js 22.14.
+
+```bash
+npm ci
+npm run build
+npm run desktop
+```
+
+`npm run dev` starts the frontend development server only. Use the Electron desktop app to connect to a server. Verify the SSH host fingerprint with your administrator before accepting it.
+
+| Task | Command |
+| --- | --- |
+| Check types | `npm run typecheck` |
+| Run local tests | `npm test` |
+| Build the macOS app bundle | `npm run pack:mac` |
+| Package the macOS app | `npm run dist:mac` |
+| Build the installer on Windows | `npm run dist:win` |
+
+## Mobile projects
+
+- **Android** requires JDK 17 and Android SDK 35. Run `npm run build`, then `./android/gradlew -p android testDebugUnitTest assembleDebug` from the project root. On Windows, use `android\gradlew.bat`.
+- **iOS** requires Xcode. Run `npm run sync:mobile` to copy the web assets, then open `ios/WylOps.xcodeproj`. The `npm run test:ios` command tests the Swift core library only.
+- **HarmonyOS NEXT** is still in development. Run `npm run sync:mobile` to copy web assets. Packaging requires additional Hvigor project configuration and signing in DevEco Studio. Native SSH needs libssh2 and OpenSSL static libraries, which are not bundled. See [CMakeLists.txt](harmonyos/entry/src/main/cpp/CMakeLists.txt) for the expected directory layout.
 
 ## Features
 

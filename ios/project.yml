@@ -1,0 +1,33 @@
+name: WylOps
+options:
+  bundleIdPrefix: cn.wyl
+  deploymentTarget:
+    iOS: "16.0"
+  xcodeVersion: "15.4"
+packages:
+  WylOpsCore:
+    path: WylOpsCore
+  Citadel:
+    url: https://github.com/orlandos-nl/Citadel.git
+    from: "0.7.0"
+targets:
+  WylOps:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: WylOpsApp/Sources
+      - path: WylOpsApp/Resources/Assets.xcassets
+      - path: WylOpsApp/Resources/web
+        type: folder
+    info:
+      path: WylOpsApp/Info.plist
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: cn.wyl.ops
+        SWIFT_VERSION: "5.10"
+        TARGETED_DEVICE_FAMILY: "1,2"
+    dependencies:
+      - package: WylOpsCore
+      - package: Citadel
+        product: Citadel

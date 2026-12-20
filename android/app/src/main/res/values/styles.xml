@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">WYL Ops</string>
+    <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#101727</item>
+        <item name="android:statusBarColor">#101727</item>
+        <item name="android:navigationBarColor">#101727</item>
+        <item name="android:colorAccent">#59D9B5</item>
+    </style>
+</resources>

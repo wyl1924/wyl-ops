@@ -1,0 +1,8 @@
+{
+  "modelVersion": "5.0.0",
+  "name": "wyl-ops-harmonyos",
+  "version": "0.1.0",
+  "description": "WYL Ops 原生鸿蒙（HarmonyOS NEXT）运维客户端",
+  "dependencies": {},
+  "devDependencies": {}
+}

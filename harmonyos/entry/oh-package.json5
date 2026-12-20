@@ -1,0 +1,9 @@
+{
+  "name": "entry",
+  "version": "0.1.0",
+  "description": "WYL Ops HarmonyOS Entry Module",
+  "main": "",
+  "dependencies": {
+    "libwyl_ssh.so": "file:./src/main/cpp/types/libwyl_ssh"
+  }
+}

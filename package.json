@@ -1,0 +1,79 @@
+{
+  "name": "wyl-ops",
+  "version": "0.1.0",
+  "description": "WYL Ops 跨平台中文运维客户端（macOS / Windows / Android / iOS / HarmonyOS NEXT）",
+  "private": true,
+  "type": "module",
+  "main": "desktop/transport/entry.mjs",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit",
+    "desktop": "electron .",
+    "desktop:dev": "WYL_DEV_URL=http://127.0.0.1:5173 electron .",
+    "test": "node --test tests/transport.test.mjs && node --experimental-strip-types --test tests/monitor.test.ts tests/core.test.ts && node --test tests/desktop.test.mjs",
+    "test:linux": "node --experimental-strip-types --test tests/linux-e2e.test.mjs",
+    "test:ios": "cd ios/WylOpsCore && swift run WylOpsCoreSelfTest",
+    "sync:mobile": "vite build && rm -rf ios/WylOpsApp/Resources/web harmonyos/entry/src/main/resources/rawfile/web && mkdir -p ios/WylOpsApp/Resources/web harmonyos/entry/src/main/resources/rawfile/web && cp -R dist/. ios/WylOpsApp/Resources/web/ && cp -R dist/. harmonyos/entry/src/main/resources/rawfile/web/",
+    "setup:mobile": "bash scripts/setup-mobile-toolchains.sh",
+    "pack:mac": "vite build && electron-builder --mac --dir",
+    "dist:mac": "vite build && electron-builder --mac",
+    "dist:win": "vite build && electron-builder --win"
+  },
+  "dependencies": {
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "iconv-lite": "^0.7.3",
+    "ironrdp-wasm": "^1.3.0",
+    "lucide-react": "^1.94.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "ssh2": "^2.0.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4"
+  },
+  "build": {
+    "appId": "cn.wyl.ops",
+    "productName": "WYL Ops",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "desktop/**/*",
+      "package.json"
+    ],
+    "mac": {
+      "category": "public.app-category.developer-tools",
+      "icon": "build/icon.png",
+      "target": [
+        "dmg",
+        "zip"
+      ]
+    },
+    "win": {
+      "icon": "build/icon.png",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    }
+  }
+}
