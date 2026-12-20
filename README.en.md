@@ -1,6 +1,6 @@
 # WYL Ops
 
-[简体中文](README.md) · English · [Download](#download) · [Features](#features) · [Build from source](#run-the-desktop-app-from-source)
+[简体中文](README.md) · English · [Download](#download) · [Features](#features) · [Developer guide](#developer-guide)
 
 I use WYL Ops on my Mac to manage Linux and Windows servers. In the sidebar, I group them by environment. If all I remember about a machine is the last few digits of its IP address, I can type those into the search box.
 
@@ -10,7 +10,7 @@ When a log entry sends me looking for a config file, I click **SFTP** above the 
 
 ## Download
 
-The app interface is in Simplified Chinese.
+Choose the installer for your device. You can use the app without installing Node.js or running any terminal commands. The interface is in Simplified Chinese.
 
 | Device | Installer | Installation |
 | --- | --- | --- |
@@ -188,9 +188,11 @@ On macOS, `⌘B` toggles the host list and `⌘I` toggles the metrics panel by d
 
 ![Shortcuts for search, split panes, the host list and metrics](screenshots/shortcuts.png)
 
-## Run the desktop app from source
+## Developer guide
 
 The repository contains the [frontend](src/), [desktop client](desktop/), [Android](android/), [iOS](ios/) and [HarmonyOS NEXT](harmonyos/) projects, and [tests](tests/).
+
+### Run the desktop app from source
 
 Install Node.js 22.12 or later, npm and the system OpenSSH client. Run these commands from the project root. The macOS build was tested with Node.js 22.14.
 
@@ -202,6 +204,10 @@ npm run desktop
 
 `npm run dev` starts the frontend development server only. Use the Electron desktop app to connect to a server. Verify the SSH host fingerprint with your administrator before accepting it.
 
+### Build and test
+
+Run these commands from the project root. Run `npm ci` before your first build.
+
 | Task | Command |
 | --- | --- |
 | Check types | `npm run typecheck` |
@@ -209,12 +215,19 @@ npm run desktop
 | Build the macOS app bundle | `npm run pack:mac` |
 | Package the macOS app | `npm run dist:mac` |
 | Build the installer on Windows | `npm run dist:win` |
+| Run Android unit tests and build a debug APK | `npm run build && ./android/gradlew -p android testDebugUnitTest assembleDebug` |
+| Build and sync only the web assets for iOS and HarmonyOS | `npm run sync:mobile` |
+| Test the iOS Swift core library | `npm run test:ios` |
+| Build a debug app for the iOS Simulator | `bash ios/scripts/build-ios.sh` |
+| Build an unsigned HarmonyOS NEXT HAP after completing the project setup | `bash harmonyos/scripts/build-harmonyos.sh` |
 
-## Mobile projects
+### Mobile projects
 
-- **Android** requires JDK 17 and Android SDK 35. Run `npm run build`, then `./android/gradlew -p android testDebugUnitTest assembleDebug` from the project root. On Windows, use `android\gradlew.bat`.
-- **iOS** requires Xcode. Run `npm run sync:mobile` to copy the web assets, then open `ios/WylOps.xcodeproj`. The `npm run test:ios` command tests the Swift core library only.
-- **HarmonyOS NEXT** is still in development. Run `npm run sync:mobile` to copy web assets. Packaging requires additional Hvigor project configuration and signing in DevEco Studio. Native SSH needs libssh2 and OpenSSL static libraries, which are not bundled. See [CMakeLists.txt](harmonyos/entry/src/main/cpp/CMakeLists.txt) for the expected directory layout.
+There are no published installers for iOS or HarmonyOS yet. Both build scripts sync the web assets automatically, so you can skip the separate `npm run sync:mobile` step.
+
+- **Android** requires JDK 17 and Android SDK 35. On Windows, replace `./android/gradlew` with `android\gradlew.bat`.
+- **iOS** requires the full Xcode installation on a Mac. The script syncs web assets, tests the Swift core library and builds a debug app for the simulator. To run on an iPhone, open `ios/WylOps.xcodeproj` in Xcode, configure signing and select your device.
+- **HarmonyOS NEXT** is still in development. Before running the script, install DevEco Studio and the HarmonyOS SDK (API 12) on a Mac and complete the Hvigor configuration. Sign the HAP before installing it on a device. Native SSH and SFTP require separate libssh2 and OpenSSL static libraries. See [CMakeLists.txt](harmonyos/entry/src/main/cpp/CMakeLists.txt) for the directory layout.
 
 ## Report a problem
 

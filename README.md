@@ -1,6 +1,6 @@
 # WYL Ops
 
-简体中文 · [English](README.en.md) · [下载客户端](#下载客户端) · [功能清单](#功能清单) · [从源码运行](#从源码运行桌面版)
+简体中文 · [English](README.en.md) · [下载客户端](#下载客户端) · [功能清单](#功能清单) · [开发者指南](#开发者指南)
 
 我平时在 Mac 上用 WYL Ops 管服务器。常连的 Linux 和 Windows 机器都放在左边，按开发、测试、生产分了组。有时候记不清机器名，只记得 IP 的最后几位，输进去也能搜到。
 
@@ -9,6 +9,8 @@
 看日志时想顺手翻一下配置文件，点终端上方的「SFTP」就能打开这台机器的目录。要是你改到一半，别人先保存了，WYL Ops 会保留你写的内容，让你对照一下两边分别改了哪几行。
 
 ## 下载客户端
+
+下载对应系统的安装包，按提示安装即可。无需安装 Node.js 或运行 npm 命令。
 
 | 电脑或手机 | 下载安装包 | 安装方法 |
 | --- | --- | --- |
@@ -186,9 +188,11 @@ macOS 默认用 `⌘B` 切换主机列表，`⌘I` 切换右侧看板。修改�
 
 ![搜索、分屏、主机列表和看板的快捷键](screenshots/shortcuts.png)
 
-## 从源码运行桌面版
+## 开发者指南
 
 本仓库包含 [前端](src/)、[桌面客户端](desktop/)、[Android](android/)、[iOS](ios/) 和 [HarmonyOS NEXT](harmonyos/) 工程，以及 [测试](tests/)。
+
+### 从源码运行桌面版
 
 先安装 Node.js 22.12 或更高版本、npm 和系统 OpenSSH 客户端，再从项目根目录运行以下命令。macOS 构建使用的是 Node.js 22.14。
 
@@ -200,6 +204,10 @@ npm run desktop
 
 `npm run dev` 只启动前端开发服务器。要连接真实主机，请启动 Electron 桌面客户端。首次连接前，请向服务器管理员核对 SSH 主机指纹。
 
+### 构建与测试
+
+以下命令都在项目根目录执行。首次构建前先运行 `npm ci`。
+
 | 任务 | 命令 |
 | --- | --- |
 | 类型检查 | `npm run typecheck` |
@@ -207,12 +215,19 @@ npm run desktop
 | 构建 macOS 应用目录 | `npm run pack:mac` |
 | 构建 macOS 安装包 | `npm run dist:mac` |
 | 在 Windows 上构建安装包 | `npm run dist:win` |
+| 运行 Android 单元测试并构建调试 APK | `npm run build && ./android/gradlew -p android testDebugUnitTest assembleDebug` |
+| 只构建并同步 iOS 和鸿蒙的前端资源 | `npm run sync:mobile` |
+| 运行 iOS 的 Swift 核心库测试 | `npm run test:ios` |
+| 构建 iOS 模拟器调试版 | `bash ios/scripts/build-ios.sh` |
+| 构建鸿蒙未签名 HAP（需先补齐 Hvigor 配置） | `bash harmonyos/scripts/build-harmonyos.sh` |
 
-## 移动端工程
+### 移动端工程
 
-- **Android** 需要 JDK 17 和 Android SDK 35。先执行 `npm run build`，再在项目根目录执行 `./android/gradlew -p android testDebugUnitTest assembleDebug`。Windows 下使用 `android\gradlew.bat`。
-- **iOS** 先运行 `npm run sync:mobile` 同步前端资源，再用 Xcode 打开 `ios/WylOps.xcodeproj`。`npm run test:ios` 只测试 Swift 核心库。
-- **HarmonyOS NEXT** 仍在开发中。`npm run sync:mobile` 会同步网页资源。打包还需要在 DevEco Studio 中补齐 Hvigor 工程配置和签名。原生 SSH 所需的 libssh2 和 OpenSSL 静态库没有随源码提供，目录要求见 [CMakeLists.txt](harmonyos/entry/src/main/cpp/CMakeLists.txt)。
+iOS 和鸿蒙版尚未发布安装包。两个构建脚本都会自动同步前端资源，无需提前运行 `npm run sync:mobile`。
+
+- **Android** 需要 JDK 17 和 Android SDK 35。Windows 下把表中的 `./android/gradlew` 换成 `android\gradlew.bat`。
+- **iOS** 需要在 Mac 上安装完整的 Xcode。脚本会同步前端资源、测试 Swift 核心库，再构建模拟器调试版。要在 iPhone 上运行，请用 Xcode 打开 `ios/WylOps.xcodeproj`，配置开发者签名并选择设备。
+- **鸿蒙 HarmonyOS NEXT** 仍在开发中。运行脚本前，先在 Mac 上安装 DevEco Studio 和 HarmonyOS SDK（API 12），补齐 Hvigor 工程配置。真机安装还需要签名。原生 SSH 和 SFTP 需要另行提供 libssh2 和 OpenSSL 静态库，目录见 [CMakeLists.txt](harmonyos/entry/src/main/cpp/CMakeLists.txt)。
 
 ## 反馈问题
 
