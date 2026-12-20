@@ -2,6 +2,13 @@ plugins {
     id 'com.android.application' version '8.10.1'
 }
 
+// Both the Android launcher and the WebView use the project's original artwork.
+def iconResources = layout.buildDirectory.dir('generated/wylLauncher/res')
+def syncLauncherIcon = tasks.register('syncLauncherIcon', Sync) {
+    from('../../public/bear.png') { into 'drawable-nodpi' }
+    into iconResources
+}
+
 android {
     namespace 'cn.wyl.ops'
     compileSdk 35
@@ -10,8 +17,8 @@ android {
         applicationId 'cn.wyl.ops'
         minSdk 26
         targetSdk 35
-        versionCode 1
-        versionName '0.1.0'
+        versionCode 2
+        versionName '0.1.1'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
@@ -23,7 +30,10 @@ android {
         }
     }
     sourceSets.main.assets.srcDir('../../dist')
+    sourceSets.main.res.srcDir(iconResources)
 }
+
+tasks.named('preBuild') { dependsOn syncLauncherIcon }
 
 def verifyFrontend = tasks.register('verifyFrontend') {
     doLast {
