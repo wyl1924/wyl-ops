@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src file: data: 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>WYL Ops · 全页面设计稿</title>
+<style>
+:root{color-scheme:dark;--line:#2b343f;--ink:#f2f5f9;--ash:#a4afbe;--green:#69dfbd;--panel:#161d25;--bg:#0c1118}
+*{box-sizing:border-box}body{margin:0;color:var(--ink);background:var(--bg);font:14px/1.55 -apple-system,"PingFang SC","Microsoft Yahei",sans-serif;height:100dvh;display:grid;grid-template-rows:66px 1fr;overflow:hidden}
+button,a,select,input{font:inherit;color:inherit;cursor:pointer;border:0;background:none;text-decoration:none;line-height:1.5}
+button,a,select{display:inline-flex;align-items:center;justify-content:center;border-radius:7px;min-height:34px;padding:6px 12px;transition:background-color .12s}
+button:hover,a:hover{background:#ffffff10}button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--green)}
+button:disabled{opacity:.4;cursor:default}input{cursor:text}
+header,nav,.line,.switch,.tools,.desc,.heading,.title,.badge,.pager,.bar{display:flex;align-items:center;gap:10px}
+header{padding:0 22px;justify-content:space-between;border-bottom:1px solid var(--line);background:#11171f}
+.title{font-size:17px;font-weight:660;letter-spacing:-.2px}.bear{height:33px;width:33px;border-radius:50%;overflow:hidden}.bear img{width:114%;margin:-7% 0 0 -7%}
+small{font-size:12px;color:var(--ash);font-weight:400}
+.title small{margin-left:6px;border-left:1px solid var(--line);padding-left:16px;font-size:14px}
+.switch{gap:2px;background:#080d13;border-radius:9px;padding:3px;border:1px solid #262e38}
+.switch button{font-size:13px;min-height:30px;color:var(--ash);padding:5px 16px}.switch .on{background:#253442;color:white}
+.tools{gap:5px}.tools a,.line a,.line button,.tools button{border:1px solid var(--line);font-size:13px}
+section{min-height:0;display:grid;grid-template-columns:271px minmax(0,1fr)}
+aside{display:flex;flex-direction:column;background:#121821;border-right:1px solid var(--line);min-height:0}
+.field{display:grid;gap:10px;padding:17px 14px 12px}
+input,select{border:1px solid var(--line);background:var(--bg);border-radius:7px;width:100%;height:36px;padding:7px 10px;font-size:13px}
+select{padding:5px 7px;width:auto;min-width:96px}
+.field .bar{justify-content:space-between}
+#tree{padding:1px 10px 22px;overflow:auto;scrollbar-width:thin;flex:1}
+summary{list-style:none}summary::-webkit-details-marker{display:none}
+details{padding:2px 0}summary{display:flex;align-items:center;gap:10px;cursor:pointer;padding:10px 9px;font-weight:550;border-radius:6px}summary:before{content:'›';font:17px/1 Menlo,monospace;color:var(--ash);transform:translateY(-1px)}details[open] summary:before{transform:rotate(90deg)}summary small{margin-left:auto}summary:hover{background:#1a232d}
+.entry{display:flex;width:100%;text-align:left;justify-content:flex-start;height:auto;padding:8px 10px 8px 14px;gap:11px;color:#bbc6d4;font-size:13px}kbd{font:11px Menlo,monospace;color:#899bad}
+.entry.on{color:var(--green);background:#18312f}.entry.on kbd{color:var(--green)}aside footer{font-size:12px;color:var(--ash);padding:14px 17px;border-top:1px solid var(--line)}
+main{min-width:0;min-height:0;display:flex;flex-direction:column;gap:15px;padding:21px 25px 17px}
+.line,.desc{justify-content:space-between}.desc,.heading{flex-wrap:wrap;gap:8px}
+h1{font-size:20px;letter-spacing:-.3px;margin:0;font-weight:610}.badge{border-radius:5px;color:var(--green);background:#15302e;font-size:12px;padding:3px 8px;white-space:nowrap}.badge[data-value="预研"]{color:#edc28e;background:#312a22}.badge[data-value="后续"]{color:#abc7fc;background:#202e46}
+.crumb{font-size:12px;color:var(--ash);margin-bottom:5px;display:flex;gap:11px;align-items:center}
+#viewer{flex:1;min-height:0;overflow:auto;display:grid;place-items:center;background-color:#1b2430;background-image:radial-gradient(#ffffff0c 1px,transparent 1px);background-size:17px 17px;border-radius:11px;border:1px solid var(--line)}
+#screen{display:block;box-shadow:0 15px 45px #03050942;border-radius:6px;cursor:zoom-in}
+#viewer.full{place-items:start center}#viewer.full #screen{max-width:none;cursor:zoom-out}
+.pager{justify-content:center}.pager button{border:1px solid var(--line);font-size:13px}.pager small{min-width:80px;text-align:center;font-family:Menlo,monospace}
+#empty{font-size:14px;color:var(--ash);padding:20px 10px}.heading .crumb{margin:0}
+body.compact aside{display:none}body.compact section{grid-template-columns:1fr}
+@media(max-width:900px){header{padding:0 10px}.title small,.tools a,#tip{display:none}.switch button{padding:5px 8px;font-size:12px}.title{font-size:14px;gap:6px}.bear{width:26px;height:26px}section{display:flex;position:relative}main{flex:1;padding:13px;gap:10px}aside{position:absolute;inset:0 auto 0 0;z-index:3;width:275px;box-shadow:15px 0 25px #0006}h1{font-size:16px}.line{align-items:start;flex-wrap:wrap}.tools{gap:3px}.tools button,.line a{padding:5px 9px;font-size:12px}.crumb{font-size:11px}.line .bar{gap:5px}.pager{padding-bottom:6px}.desc small{font-size:11px}.badge{font-size:11px}.switch{gap:0}body{grid-template-rows:56px 1fr}}
+</style></head>
+<body>
+<header><div class="title"><div class="bear"><img src="data:image/png;base64,LOGODATA"></div>WYL Ops<small>全页面设计稿</small></div><nav id="platform" class="switch"></nav><div class="tools"><a href="页面与需求对照.md" target="_blank">需求对照</a><button id="expand">目录</button></div></header>
+<section><aside>
+<div class="field"><input id="q" placeholder="搜索页面、编号或功能" aria-label="搜索页面"><div class="bar"><small id="total"></small><select id="phase"><option>全部阶段</option><option>首版</option><option>后续</option><option>预研</option></select></div></div>
+<div id="tree"></div><footer>静态界面 · 数据仅作示例<br>选择页面查看图片，点图放大。</footer></aside>
+<main>
+<div class="line"><div><div class="crumb" id="crumb"></div><div class="heading"><h1 id="name"></h1><span class="badge" id="badge"></span></div></div><div class="bar"><button id="size">放大</button><a id="src" target="_blank" rel="noopener">打开 PNG ↗</a></div></div>
+<div id="viewer"><img id="screen" alt="设计稿"></div>
+<div class="desc"><small id="refs"></small><small id="tip">使用 ← → 翻页，按 / 搜索。预研页只展示设计意图。</small></div>
+<div class="pager"><button id="prev">← 上一张</button><small id="num"></small><button id="next">下一张 →</button></div>
+</main></section>
+<script>
+const db=SCREENINDEX, $=id=>document.getElementById(id),image=$('screen'),v=$('viewer')
+const mobile=()=>innerWidth<=900
+if(mobile())document.body.classList.add('compact')
+let [os,focus]=location.hash.slice(1).split('/')
+if(!Object.hasOwn(db,os))os='macOS'
+if(!db[os].some(p=>p.id===focus))focus='B01'
+let view=[],full=false
+const button=(text,handler,on=false)=>{const b=document.createElement('button');b.textContent=text;b.className=on?'on':'';b.onclick=handler;return b}
+function changeOs(next){if(full)zoom();os=next;render()}
+function render(){
+ $('platform').replaceChildren(...Object.keys(db).map(x=>button(x,()=>changeOs(x),os===x)))
+ const f=$('q').value.toLowerCase().trim(),phase=$('phase').value
+ view=db[os].filter(p=>(phase==='全部阶段'||phase===p.phase)&&[p.id,p.group,p.title,p.refs,p.hint,p.keywords].join(' ').toLowerCase().includes(f))
+ $('total').textContent=view.length+' / '+db[os].length+' 张'
+ const tree=$('tree');tree.replaceChildren()
+ if(!view.length){
+  $('num').textContent='0 / 0';$('prev').disabled=true;$('next').disabled=true;$('crumb').textContent='没有匹配结果 · 保留上一张预览';
+  const e=document.createElement('div');e.id='empty';e.textContent='没有匹配的页面';tree.append(e)
+  tree.append(button('重置筛选',()=>{$('phase').selectedIndex=0;$('q').value='';render()}))
+  return
+ }
+ if(!view.some(p=>p.id===focus))focus=view[0].id
+ for(const s of [...new Set(view.map(p=>p.group))]){
+  const list=view.filter(p=>p.group===s),box=document.createElement('details')
+  box.open=list.some(p=>p.id===focus)||!!f
+  const sum=document.createElement('summary');sum.textContent=s;const n=document.createElement('small');n.textContent=list.length;sum.append(n);box.append(sum)
+  list.forEach(p=>{const b=button(p.title,()=>{openPage(p.id);if(mobile())document.body.classList.add('compact')});b.id='p'+p.id;b.className='entry';const n=document.createElement('kbd');n.textContent=p.id;b.prepend(n);box.append(b)})
+  tree.append(box)
+ }
+ openPage(focus)
+}
+function fit(){
+ if(!image.naturalWidth)return
+ const ratio=Math.min((v.clientWidth-(mobile()?8:36))/image.naturalWidth,(v.clientHeight-18)/image.naturalHeight)
+ image.style.width=(full?(os==='Android'?Math.min(image.naturalWidth,Math.max(412,v.clientWidth-10)):image.naturalWidth):Math.round(image.naturalWidth*ratio))+'px'
+ image.style.height='auto'
+}
+function zoom(){full=!full;v.classList.toggle('full',full);$('size').textContent=full?'适应窗口':'放大';fit();v.scrollTo(0,0)}
+function openPage(id){
+ focus=id
+ const idx=view.findIndex(x=>x.id===focus),p=view[idx];if(!p)return
+ const node=$('p'+id)
+ document.querySelectorAll('.entry.on').forEach(x=>x.classList.remove('on'))
+ node.parentNode.open=true;node.classList.add('on');node.scrollIntoView({block:'nearest'})
+ $('name').textContent=p.title;$('badge').textContent=p.phase;$('badge').dataset.value=p.phase
+ $('crumb').textContent=os+'  /  '+p.group+'  /  UI-'+p.id;$('refs').textContent='需求编号  '+p.refs
+ $('num').textContent=(idx+1)+' / '+view.length;$('prev').disabled=idx===0;$('next').disabled=idx===view.length-1
+ const link=os+'/'+id+'.png';$('src').href=link;image.src=link;image.alt=p.title
+ if(full)zoom();v.scrollTo(0,0)
+ try{history.replaceState(null,'','#'+os+'/'+id)}catch(e){}
+}
+function step(k){const p=view[view.findIndex(x=>x.id===focus)+k];if(p)openPage(p.id)}
+$('size').onclick=image.onclick=zoom;image.onload=fit;$('expand').onclick=()=>document.body.classList.toggle('compact')
+$('q').oninput=$('phase').onchange=render;$('prev').onclick=()=>step(-1);$('next').onclick=()=>step(1)
+addEventListener('keydown',e=>{if(e.key==='Escape'){if(full)zoom();$('q').blur();if(mobile())document.body.classList.add('compact');return}
+ if(['INPUT','SELECT'].includes(e.target.tagName))return
+ if(e.key==='/'){e.preventDefault();document.body.classList.remove('compact');$('q').focus()}
+ if(['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();step(e.key==='ArrowRight'?1:-1)}})
+new ResizeObserver(fit).observe(v);render()
+</script></body></html>

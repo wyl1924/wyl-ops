@@ -192,6 +192,8 @@ macOS 默认用 `⌘B` 切换主机列表，`⌘I` 切换右侧看板。修改�
 
 本仓库包含 [前端](src/)、[桌面客户端](desktop/)、[Android](android/)、[iOS](ios/) 和 [HarmonyOS NEXT](harmonyos/) 工程，以及 [测试](tests/)。
 
+想看各个页面的布局和交互，可以单独运行[界面原型](design-src/)。原型使用示例数据。
+
 ### 从源码运行桌面版
 
 先安装 Node.js 22.12 或更高版本、npm 和系统 OpenSSH 客户端，再从项目根目录运行以下命令。macOS 构建使用的是 Node.js 22.14。
@@ -229,6 +231,8 @@ iOS 和鸿蒙目前提供开发构建。未签名的 IPA 和 HAP 需要开发者
 - **Android** 需要 JDK 17 和 Android SDK 35。Windows 下把表中的 `./android/gradlew` 换成 `android\gradlew.bat`。
 - **iOS** 在 Mac 上安装完整的 Xcode 后，可以运行上面的脚本构建模拟器版。也可以在 GitHub Actions 手动运行 [Package iOS](.github/workflows/package-ios.yml)，获得 Apple 芯片 Mac 使用的模拟器包、未签名 IPA 和 Xcode 归档。真机调试时，用 Xcode 打开 `ios/WylOps.xcodeproj` 并配置签名。
 - **鸿蒙 HarmonyOS NEXT** 用 Mac 版 Command Line Tools 6.1.1.280 和 JDK 17 构建。将 `HARMONY_CLI` 指向解压后的 `command-line-tools` 目录。第一次运行时，[原生依赖脚本](harmonyos/scripts/build-native-deps.sh) 会下载并校验 OpenSSL 和 libssh2，再分别编译 ARM64 和 x86_64 两套库。两个 HAP 都包含这两种架构，默认保存在 `release/mobile-0.1.0/`。
+
+在 Mac 上，[Xcode 安装脚本](scripts/install-xcode-to-wyl.sh) 会先查找已有的 Xcode，找不到时调用 `xcodes` 安装，然后构建模拟器版。[DevEco Studio 安装脚本](scripts/install-deveco-from-archive.sh) 接收本地 DMG 或 ZIP 文件路径，安装后开始构建鸿蒙版。要把工具装在其他磁盘上，先设置 `WYL_INSTALL_ROOT`。
 
 ### iPhone 模拟器
 

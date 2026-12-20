@@ -192,6 +192,8 @@ On macOS, `⌘B` toggles the host list and `⌘I` toggles the metrics panel by d
 
 The repository contains the [frontend](src/), [desktop client](desktop/), [Android](android/), [iOS](ios/) and [HarmonyOS NEXT](harmonyos/) projects, and [tests](tests/).
 
+The [interface prototypes](design-src/README.en.md) use sample data. You can preview them separately from the app.
+
 ### Run the desktop app from source
 
 Install Node.js 22.12 or later, npm and the system OpenSSH client. Run these commands from the project root. The macOS build was tested with Node.js 22.14.
@@ -229,6 +231,8 @@ The iOS and HarmonyOS builds are for development. Sign the IPA or HAP before ins
 - **Android** requires JDK 17 and Android SDK 35. On Windows, replace `./android/gradlew` with `android\gradlew.bat`.
 - **iOS** requires Xcode on a Mac for local simulator builds. You can also run [Package iOS](.github/workflows/package-ios.yml) manually in GitHub Actions to produce a simulator app for Apple silicon, an unsigned IPA and an Xcode archive. To test on an iPhone, open `ios/WylOps.xcodeproj` in Xcode and configure signing.
 - **HarmonyOS NEXT** was built with Command Line Tools 6.1.1.280 for macOS and JDK 17. Set `HARMONY_CLI` to the extracted `command-line-tools` directory. On the first build, the [native dependency script](harmonyos/scripts/build-native-deps.sh) downloads and verifies OpenSSL and libssh2, then compiles both libraries for ARM64 and x86_64. The release and debug HAP files include both architectures. The default output directory is `release/mobile-0.1.0/`.
+
+On macOS, the [Xcode helper](scripts/install-xcode-to-wyl.sh) reuses an existing Xcode installation or calls `xcodes` before building the simulator app. The [DevEco Studio helper](scripts/install-deveco-from-archive.sh) accepts a local DMG or ZIP file and starts the HarmonyOS build. Set `WYL_INSTALL_ROOT` to choose where new tools are installed.
 
 ### iPhone simulator
 

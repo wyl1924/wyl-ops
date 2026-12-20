@@ -1,0 +1,15 @@
+{
+  "name": "wyl-ops-design",
+  "private": true,
+  "scripts": {
+    "render": "node render.cjs",
+    "catalogue": "node catalogue.cjs",
+    "overview": "node overview.cjs && node phones.cjs",
+    "verify": "node verify.cjs",
+    "build": "npm run render && npm run catalogue && npm run overview"
+  },
+  "devDependencies": {
+    "lucide": "1.8.0",
+    "playwright": "1.62.1"
+  }
+}
