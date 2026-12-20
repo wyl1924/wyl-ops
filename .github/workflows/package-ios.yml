@@ -1,11 +1,6 @@
 name: Package iOS
 on:
   workflow_dispatch:
-  push:
-    branches: [codex/ios-package]
-    paths:
-      - ios/**
-      - .github/workflows/package-ios.yml
 
 permissions:
   contents: read

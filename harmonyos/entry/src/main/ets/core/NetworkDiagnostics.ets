@@ -16,9 +16,9 @@ export class NetworkDiagnostics {
     const iso = new Date().toISOString();
     if (!target || port < 1 || port > 65535) {
       return {
-        source: '本机', target, resolvedIp: '', port, protocol: 'TCP',
-        ok: false, status: 'error', statusText: '参数无效', latencyMs: 0,
-        rawError: '请输入有效的主机与端口', timestamp: iso,
+        'source': '本机', 'target': target, 'resolvedIp': '', 'port': port, 'protocol': 'TCP',
+        'ok': false, 'status': 'error', 'statusText': '参数无效', 'latencyMs': 0,
+        'rawError': '请输入有效的主机与端口', 'timestamp': iso,
       };
     }
 
@@ -28,9 +28,9 @@ export class NetworkDiagnostics {
       if (addrs.length > 0) resolvedIp = addrs[0].address;
     } catch (err) {
       return {
-        source: '本机', target, resolvedIp: '', port, protocol: 'TCP',
-        ok: false, status: 'dns_failed', statusText: '域名解析失败',
-        latencyMs: Date.now() - started, rawError: String(err), timestamp: iso,
+        'source': '本机', 'target': target, 'resolvedIp': '', 'port': port, 'protocol': 'TCP',
+        'ok': false, 'status': 'dns_failed', 'statusText': '域名解析失败',
+        'latencyMs': Date.now() - started, 'rawError': String(err), 'timestamp': iso,
       };
     }
 
@@ -44,22 +44,22 @@ export class NetworkDiagnostics {
       const ms = Math.max(1, Date.now() - connectStart);
       await tcp.close().catch(() => {});
       return {
-        source: '本机', target, resolvedIp, port, protocol: 'TCP',
-        ok: true, status: 'connected', statusText: '连接成功',
-        latencyMs: ms, rawError: '', timestamp: iso,
+        'source': '本机', 'target': target, 'resolvedIp': resolvedIp, 'port': port, 'protocol': 'TCP',
+        'ok': true, 'status': 'connected', 'statusText': '连接成功',
+        'latencyMs': ms, 'rawError': '', 'timestamp': iso,
       };
     } catch (err) {
       const ms = Math.max(1, Date.now() - connectStart);
       await tcp.close().catch(() => {});
       const msg = String(err);
-      const isTimeout = /timeout|110|timed/i.test(msg);
-      const isRefused = /refused|111/i.test(msg);
+      const isTimeout = new RegExp('timeout|110|timed', 'i').test(msg);
+      const isRefused = new RegExp('refused|111', 'i').test(msg);
       return {
-        source: '本机', target, resolvedIp, port, protocol: 'TCP',
-        ok: false,
-        status: isTimeout ? 'timeout' : isRefused ? 'refused' : 'error',
-        statusText: isTimeout ? '等待超时' : isRefused ? '连接被拒绝' : '连接失败',
-        latencyMs: ms, rawError: msg, timestamp: iso,
+        'source': '本机', 'target': target, 'resolvedIp': resolvedIp, 'port': port, 'protocol': 'TCP',
+        'ok': false,
+        'status': isTimeout ? 'timeout' : isRefused ? 'refused' : 'error',
+        'statusText': isTimeout ? '等待超时' : isRefused ? '连接被拒绝' : '连接失败',
+        'latencyMs': ms, 'rawError': msg, 'timestamp': iso,
       };
     }
   }
@@ -79,38 +79,38 @@ export class NetworkDiagnostics {
           .filter(a => (t === 'AAAA' ? a.address.includes(':') : !a.address.includes(':')))
           .map(a => a.address);
         records.push({
-          type: t,
-          status: vals.length > 0 ? 'resolved' : 'nodata',
-          statusText: vals.length > 0 ? '已解析' : '无记录',
-          values: vals,
-          ttl: 0,
-          latencyMs: ms,
-          code: vals.length > 0 ? 'NOERROR' : 'NODATA',
+          'type': t,
+          'status': vals.length > 0 ? 'resolved' : 'nodata',
+          'statusText': vals.length > 0 ? '已解析' : '无记录',
+          'values': vals,
+          'ttl': 0,
+          'latencyMs': ms,
+          'code': vals.length > 0 ? 'NOERROR' : 'NODATA',
         });
       }
     } catch (err) {
       const ms = Math.max(1, Date.now() - started);
       for (const t of wantTypes) {
         records.push({
-          type: t,
-          status: 'nxdomain',
-          statusText: '域名不存在或解析失败',
-          values: [],
-          ttl: 0,
-          latencyMs: ms,
-          code: 'NXDOMAIN',
-          rawError: String(err),
+          'type': t,
+          'status': 'nxdomain',
+          'statusText': '域名不存在或解析失败',
+          'values': new Array<string>(),
+          'ttl': 0,
+          'latencyMs': ms,
+          'code': 'NXDOMAIN',
+          'rawError': String(err),
         });
       }
     }
 
     return {
-      source: '本机',
-      domain: host,
-      resolver: 'HarmonyOS 系统解析器',
-      protocol: 'DNS',
-      records,
-      timestamp: iso,
+      'source': '本机',
+      'domain': host,
+      'resolver': 'HarmonyOS 系统解析器',
+      'protocol': 'DNS',
+      'records': records,
+      'timestamp': iso,
     };
   }
 
@@ -128,32 +128,32 @@ export class NetworkDiagnostics {
       const totalMs = Math.max(1, Date.now() - started);
       const bodyStr = typeof resp.result === 'string' ? resp.result.slice(0, 512) : '';
       return {
-        source: '本机',
-        url: cleanUrl,
-        protocol: cleanUrl.startsWith('https') ? 'HTTPS' : 'HTTP',
-        statusCode: resp.responseCode,
-        statusMessage: `HTTP ${resp.responseCode}`,
-        redirects: 0,
-        httpVersion: 'HTTP/1.1',
-        timings: { dnsMs: 0, tcpMs: 0, tlsMs: 0, ttfbMs: totalMs, totalMs },
-        bodySnippet: bodyStr,
-        error: '',
-        timestamp: iso,
+        'source': '本机',
+        'url': cleanUrl,
+        'protocol': cleanUrl.startsWith('https') ? 'HTTPS' : 'HTTP',
+        'statusCode': resp.responseCode,
+        'statusMessage': `HTTP ${resp.responseCode}`,
+        'redirects': 0,
+        'httpVersion': 'HTTP/1.1',
+        'timings': { 'dnsMs': 0, 'tcpMs': 0, 'tlsMs': 0, 'ttfbMs': totalMs, 'totalMs': totalMs } as Record<string, number>,
+        'bodySnippet': bodyStr,
+        'error': '',
+        'timestamp': iso,
       };
     } catch (err) {
       const totalMs = Math.max(1, Date.now() - started);
       return {
-        source: '本机',
-        url: cleanUrl,
-        protocol: cleanUrl.startsWith('https') ? 'HTTPS' : 'HTTP',
-        statusCode: 0,
-        statusMessage: '请求失败',
-        redirects: 0,
-        httpVersion: '',
-        timings: { dnsMs: 0, tcpMs: 0, tlsMs: 0, ttfbMs: 0, totalMs },
-        bodySnippet: '',
-        error: String(err),
-        timestamp: iso,
+        'source': '本机',
+        'url': cleanUrl,
+        'protocol': cleanUrl.startsWith('https') ? 'HTTPS' : 'HTTP',
+        'statusCode': 0,
+        'statusMessage': '请求失败',
+        'redirects': 0,
+        'httpVersion': '',
+        'timings': { 'dnsMs': 0, 'tcpMs': 0, 'tlsMs': 0, 'ttfbMs': 0, 'totalMs': totalMs } as Record<string, number>,
+        'bodySnippet': '',
+        'error': String(err),
+        'timestamp': iso,
       };
     } finally {
       req.destroy();
@@ -178,17 +178,17 @@ export class NetworkDiagnostics {
       const ms = Math.max(1, Date.now() - started);
       await tlsSock.close().catch(() => {});
       return {
-        source: '本机', host: target, port, ok: true, authorized: true, authError: '',
-        subject: target, issuer: '', san: '', validFrom: '', validTo: '', daysRemaining: 0,
-        protocol: 'TLS', cipher: '', fingerprint256: fp, latencyMs: ms, timestamp: iso,
+        'source': '本机', 'host': target, 'port': port, 'ok': true, 'authorized': true, 'authError': '',
+        'subject': target, 'issuer': '', 'san': '', 'validFrom': '', 'validTo': '', 'daysRemaining': 0,
+        'protocol': 'TLS', 'cipher': '', 'fingerprint256': fp, 'latencyMs': ms, 'timestamp': iso,
       };
     } catch (err) {
       const ms = Math.max(1, Date.now() - started);
       await tlsSock.close().catch(() => {});
       return {
-        source: '本机', host: target, port, ok: false, authorized: false, authError: String(err),
-        subject: '', issuer: '', san: '', validFrom: '', validTo: '', daysRemaining: 0,
-        protocol: 'TLS', cipher: '', fingerprint256: '', latencyMs: ms, timestamp: iso,
+        'source': '本机', 'host': target, 'port': port, 'ok': false, 'authorized': false, 'authError': String(err),
+        'subject': '', 'issuer': '', 'san': '', 'validFrom': '', 'validTo': '', 'daysRemaining': 0,
+        'protocol': 'TLS', 'cipher': '', 'fingerprint256': '', 'latencyMs': ms, 'timestamp': iso,
       };
     }
   }

@@ -131,8 +131,12 @@ export class SecretVault {
 
   remove(profileId: string): boolean {
     const map = this.readMap();
-    delete map[profileId.trim()];
-    this.writeMap(map);
+    const id = profileId.trim();
+    const retained: Record<string, string> = {};
+    for (const key of Object.keys(map)) {
+      if (key !== id) retained[key] = map[key];
+    }
+    this.writeMap(retained);
     return true;
   }
 

@@ -1,0 +1,20 @@
+# Generated artifacts and local SDK settings
+.hvigor/
+.idea/
+.preview/
+.cxx/
+oh_modules/
+build/
+local.properties
+/entry/src/main/resources/rawfile/web/
+
+# Signing material for local builds
+signingConfigs/
+*.p12
+*.p7b
+*.cer
+*.csr
+*.pem
+*.key
+
+/entry/src/main/resources/rawfile/licenses/

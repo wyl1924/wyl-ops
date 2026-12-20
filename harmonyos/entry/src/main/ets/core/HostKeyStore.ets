@@ -17,6 +17,12 @@ interface StoredHostEntry {
 
 export type HostKeyVerifyStatus = 'ok' | 'rejected' | 'changed';
 
+export interface HostKeyVerifyResult {
+  status: HostKeyVerifyStatus;
+  fingerprint: string;
+  expected?: string;
+}
+
 export class HostKeyStore {
   private readonly filePath: string;
   private readonly base64 = new util.Base64Helper();
@@ -34,7 +40,7 @@ export class HostKeyStore {
     const md = cryptoFramework.createMd('SHA256');
     await md.update({ data: publicKeyBytes });
     const digest = await md.digest();
-    const b64 = this.base64.encodeToStringSync(digest.data).replace(/=+$/g, '');
+    const b64 = this.base64.encodeToStringSync(digest.data).replace(new RegExp('=+$'), '');
     return `SHA256:${b64}`;
   }
 
@@ -62,7 +68,7 @@ export class HostKeyStore {
     keyType: string,
     publicKeyBytes: Uint8Array,
     approver: (address: string, fingerprint: string, keyType: string) => Promise<boolean>,
-  ): Promise<{ status: HostKeyVerifyStatus; fingerprint: string; expected?: string }> {
+  ): Promise<HostKeyVerifyResult> {
     const address = HostKeyStore.canonicalAddress(host, port);
     const actualFp = await this.sha256Fingerprint(publicKeyBytes);
     const map = this.readAll();
@@ -84,7 +90,7 @@ export class HostKeyStore {
 
   listEntries(): KnownHostRecord[] {
     const map = this.readAll();
-    return Object.keys(map).sort().map((key, idx) => ({
+    return Object.keys(map).sort().map((key: string, idx: number): KnownHostRecord => ({
       id: key,
       lineIndex: idx,
       host: key,
@@ -95,8 +101,11 @@ export class HostKeyStore {
 
   removeEntry(id: string): KnownHostRecord[] {
     const map = this.readAll();
-    delete map[id];
-    this.writeAll(map);
+    const retained: Record<string, StoredHostEntry> = {};
+    for (const key of Object.keys(map)) {
+      if (key !== id) retained[key] = map[key];
+    }
+    this.writeAll(retained);
     return this.listEntries();
   }
 }

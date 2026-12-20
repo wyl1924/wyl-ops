@@ -7,17 +7,26 @@ set(NATIVERENDER_ROOT_PATH ${CMAKE_CURRENT_SOURCE_DIR})
 add_library(wyl_ssh SHARED ssh_napi.cpp)
 target_link_libraries(wyl_ssh PUBLIC libace_napi.z.so libhilog_ndk.z.so)
 
-# Automatically link prebuilt HarmonyOS libssh2 + OpenSSL when placed in third_party/libssh2/${OHOS_ARCH}/
-set(LIBSSH2_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/libssh2/${OHOS_ARCH}")
-if(EXISTS "${LIBSSH2_DIR}/include/libssh2.h" AND EXISTS "${LIBSSH2_DIR}/lib/libssh2.a")
+# An explicitly configured native build must never silently fall back to the stub.
+set(LIBSSH2_ROOT "$ENV{WYL_LIBSSH2_ROOT}")
+if(NOT LIBSSH2_ROOT)
+    set(LIBSSH2_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/third_party/libssh2")
+endif()
+set(LIBSSH2_DIR "${LIBSSH2_ROOT}/${OHOS_ARCH}")
+if(NOT "$ENV{WYL_LIBSSH2_ROOT}" STREQUAL "" OR EXISTS "${LIBSSH2_DIR}")
+    foreach(FILE IN ITEMS include/libssh2.h include/libssh2_sftp.h lib/libssh2.a lib/libcrypto.a)
+        if(NOT EXISTS "${LIBSSH2_DIR}/${FILE}")
+            message(FATAL_ERROR "Missing HarmonyOS ${OHOS_ARCH} dependency: ${LIBSSH2_DIR}/${FILE}")
+        endif()
+    endforeach()
     target_compile_definitions(wyl_ssh PRIVATE WYL_HAS_LIBSSH2=1)
     target_include_directories(wyl_ssh PRIVATE "${LIBSSH2_DIR}/include")
-    target_link_libraries(wyl_ssh PRIVATE
-        "${LIBSSH2_DIR}/lib/libssh2.a"
-        "${LIBSSH2_DIR}/lib/libssl.a"
-        "${LIBSSH2_DIR}/lib/libcrypto.a"
-    )
+    target_link_libraries(wyl_ssh PRIVATE "${LIBSSH2_DIR}/lib/libssh2.a")
+    if(EXISTS "${LIBSSH2_DIR}/lib/libssl.a")
+        target_link_libraries(wyl_ssh PRIVATE "${LIBSSH2_DIR}/lib/libssl.a")
+    endif()
+    target_link_libraries(wyl_ssh PRIVATE "${LIBSSH2_DIR}/lib/libcrypto.a")
     message(STATUS "WYL Ops NAPI: libssh2 enabled from ${LIBSSH2_DIR}")
 else()
-    message(STATUS "WYL Ops NAPI: libssh2 static libs not found in ${LIBSSH2_DIR}; building bridge stub cleanly")
+    message(WARNING "WYL Ops NAPI: ${LIBSSH2_DIR} not found. This build has no SSH or SFTP support.")
 endif()

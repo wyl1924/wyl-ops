@@ -8,7 +8,8 @@ import { NetworkDiagnostics } from './NetworkDiagnostics';
 import { sanitizeStoreForDisk, SecretVault } from './SecretVault';
 import { TelnetSession } from './TelnetSession';
 
-type EventEmitter = (payload: Record<string, Object>) => void;
+type Payload = Record<string, Object>;
+type EventEmitter = (payload: Payload) => void;
 
 interface RpcRequest {
   id: string;
@@ -48,12 +49,13 @@ export class BridgeRouter {
       return;
     }
     if (!req.id || !req.method) return;
-    this.invoke(req.method, req.params ?? {}).then(
+    const params: Payload = req.params ?? {};
+    this.invoke(req.method, params).then(
       (result) => {
-        this.emit({ id: req.id, result: result ?? '' });
+        this.emit({ 'id': req.id, 'result': result ?? '' });
       },
       (err: Error) => {
-        this.emit({ id: req.id, error: err?.message || String(err) });
+        this.emit({ 'id': req.id, 'error': err?.message || String(err) });
       },
     );
   }
@@ -63,12 +65,12 @@ export class BridgeRouter {
       const requestId = util.generateRandomUUID(true);
       this.pendingTrust.set(requestId, resolve);
       this.emit({
-        event: 'host-trust-request',
-        requestId,
-        host,
-        port,
-        fingerprint,
-        keyType,
+        'event': 'host-trust-request',
+        'requestId': requestId,
+        'host': host,
+        'port': port,
+        'fingerprint': fingerprint,
+        'keyType': keyType,
       });
     });
   }
@@ -77,19 +79,19 @@ export class BridgeRouter {
     switch (method) {
       case 'appInfo':
         return {
-          platform: 'harmonyos',
-          osName: 'HarmonyOS NEXT',
-          version: '0.1.0',
-          homeDir: '',
-          downloadsDir: '鸿蒙系统文件选择器',
-          dataDir: this.context.filesDir,
-          openssh: {
-            available: wylSsh.isLibssh2Ready(),
-            path: 'NAPI libwyl_ssh.so',
-            version: wylSsh.version(),
-            error: wylSsh.isLibssh2Ready() ? '' : '请在 DevEco Studio 中放置 HarmonyOS arm64 libssh2 静态库以启用原生 SSH',
-          },
-        };
+          'platform': 'harmonyos',
+          'osName': 'HarmonyOS NEXT',
+          'version': '0.1.0',
+          'homeDir': '',
+          'downloadsDir': '鸿蒙系统文件选择器',
+          'dataDir': this.context.filesDir,
+          'openssh': {
+            'available': wylSsh.isLibssh2Ready(),
+            'path': 'NAPI libwyl_ssh.so',
+            'version': wylSsh.version(),
+            'error': wylSsh.isLibssh2Ready() ? '' : '请在 DevEco Studio 中放置 HarmonyOS arm64 libssh2 静态库以启用原生 SSH',
+          } as Payload,
+        } as Payload;
 
       case 'storeLoad': {
         try {
@@ -104,19 +106,19 @@ export class BridgeRouter {
         const clean = sanitizeStoreForDisk(params['state']);
         const f = fileIo.openSync(this.storePath, fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC);
         try {
-          fileIo.writeSync(f.fd, JSON.stringify(clean ?? {}));
+          fileIo.writeSync(f.fd, clean == null ? '{}' : JSON.stringify(clean));
         } finally {
           fileIo.closeSync(f);
         }
-        return { saved: true };
+        return { 'saved': true } as Payload;
       }
 
       case 'secretSave':
-        return { saved: await this.vault.save(String(params['profileId'] ?? ''), String(params['secret'] ?? '')) };
+        return { 'saved': await this.vault.save(String(params['profileId'] ?? ''), String(params['secret'] ?? '')) } as Payload;
       case 'secretDelete':
-        return { removed: this.vault.remove(String(params['profileId'] ?? '')) };
+        return { 'removed': this.vault.remove(String(params['profileId'] ?? '')) } as Payload;
       case 'secretClearAll':
-        return { cleared: this.vault.clearAll() };
+        return { 'cleared': this.vault.clearAll() } as Payload;
       case 'secretStatus':
         return this.vault.status();
 
@@ -133,14 +135,14 @@ export class BridgeRouter {
           this.pendingTrust.delete(reqId);
           fn(approved);
         }
-        return { ok: true };
+        return { 'ok': true } as Payload;
       }
 
       case 'pickFile':
         return (await this.docs.pickFile(Boolean(params['inspect']))) as Object | null;
 
       case 'devices':
-        return [];
+        return new Array<Object>();
 
       case 'diagTcp':
         return NetworkDiagnostics.tcpTest(
@@ -167,16 +169,16 @@ export class BridgeRouter {
         );
       case 'diagPing':
         return {
-          source: '本机',
-          target: String(params['host'] ?? ''),
-          protocol: 'ICMP',
-          status: 'icmp_unavailable',
-          statusText: '鸿蒙应用沙箱限制原始 ICMP，请改测 TCP 端口或从远端 Linux 主机发起 Ping',
-          transmitted: 0, received: 0, lossPercent: 0,
-          minMs: 0, avgMs: 0, maxMs: 0, samples: [],
-          rawOutput: 'HarmonyOS sandbox restricts raw ICMP sockets',
-          timestamp: new Date().toISOString(),
-        };
+          'source': '本机',
+          'target': String(params['host'] ?? ''),
+          'protocol': 'ICMP',
+          'status': 'icmp_unavailable',
+          'statusText': '鸿蒙应用沙箱限制原始 ICMP，请改测 TCP 端口或从远端 Linux 主机发起 Ping',
+          'transmitted': 0, 'received': 0, 'lossPercent': 0,
+          'minMs': 0, 'avgMs': 0, 'maxMs': 0, 'samples': new Array<number>(),
+          'rawOutput': 'HarmonyOS sandbox restricts raw ICMP sockets',
+          'timestamp': new Date().toISOString(),
+        } as Payload;
 
       case 'connect': {
         const proto = String(params['protocol'] ?? 'ssh').toLowerCase();
@@ -191,11 +193,11 @@ export class BridgeRouter {
           );
           this.telnets.set(sid, t);
           return {
-            session: sid,
-            latencyMs: Math.max(1, Date.now() - started),
-            protocol: 'telnet',
-            negotiated: t.negotiated(),
-          };
+            'session': sid,
+            'latencyMs': Math.max(1, Date.now() - started),
+            'protocol': 'telnet',
+            'negotiated': t.negotiated(),
+          } as Payload;
         }
         if (proto === 'ssh') {
           const host = String(params['host'] ?? '').trim();
@@ -208,7 +210,8 @@ export class BridgeRouter {
             if (stored !== null) secret = stored;
           }
           // Step 1: Probe host key via NAPI before sending credentials
-          const pubKey = wylSsh.probeHostKey(host, port, Number(params['connectTimeoutSec'] ?? 15));
+          const timeoutSec = Number(params['connectTimeoutSec'] ?? 15);
+          const pubKey = wylSsh.probeHostKey(host, port, timeoutSec);
           const check = await this.hostKeys.verify(host, port, 'SSH', pubKey, (addr, fp, kt) =>
             this.askHostTrust(addr, port, fp, kt),
           );
@@ -218,9 +221,9 @@ export class BridgeRouter {
           if (check.status === 'changed') {
             throw new Error('服务器主机密钥指纹发生变更，连接已阻断。请向管理员核实。');
           }
-          wylSsh.connect(sid, host, port, user, auth, String(params['keyPath'] ?? ''), secret, Number(params['connectTimeoutSec'] ?? 15));
+          wylSsh.connect(sid, host, port, user, auth, String(params['keyPath'] ?? ''), secret, timeoutSec, pubKey);
           this.sshSessions.add(sid);
-          return { session: sid, latencyMs: Math.max(1, Date.now() - started), protocol: 'ssh' };
+          return { 'session': sid, 'latencyMs': Math.max(1, Date.now() - started), 'protocol': 'ssh' } as Payload;
         }
         throw new Error(`鸿蒙客户端暂不支持协议：${proto}`);
       }
@@ -234,20 +237,20 @@ export class BridgeRouter {
           t.start(
             cols,
             rows,
-            (data) => this.emit({ event: 'data', session: sid, data }),
-            (reason) => this.emit({ event: 'exit', session: sid, data: reason }),
+            (data) => this.emit({ 'event': 'data', 'session': sid, 'data': data }),
+            (reason) => this.emit({ 'event': 'exit', 'session': sid, 'data': reason }),
           );
-          return { started: true };
+          return { 'started': true } as Payload;
         }
         if (this.sshSessions.has(sid)) {
           wylSsh.startShell(
             sid,
             cols,
             rows,
-            (data: string) => this.emit({ event: 'data', session: sid, data }),
-            (reason: string) => this.emit({ event: 'exit', session: sid, data: reason }),
+            (data: string) => this.emit({ 'event': 'data', 'session': sid, 'data': data }),
+            (reason: string) => this.emit({ 'event': 'exit', 'session': sid, 'data': reason }),
           );
-          return { started: true };
+          return { 'started': true } as Payload;
         }
         throw new Error('会话已关闭');
       }

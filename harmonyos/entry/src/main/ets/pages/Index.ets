@@ -19,18 +19,12 @@ struct Index {
   };
 
   aboutToAppear(): void {
-    const ctx = getContext(this) as common.UIAbilityContext;
+    const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext | undefined;
+    if (!ctx) return;
     this.router = new BridgeRouter(ctx, (payload: Record<string, Object>) => {
-      const json = JSON.stringify(payload)
-        .replace(/\\/g, '\\\\')
-        .replace(/'/g, "\\'")
-        .replace(/\n/g, '\\n')
-        .replace(/\r/g, '\\r');
-      try {
-        this.controller.runJavaScript(`window.__wylHarmonyReceive && window.__wylHarmonyReceive('${json}')`);
-      } catch {
-        // ignore if WebView is being destroyed
-      }
+      const argument = JSON.stringify(JSON.stringify(payload));
+      this.controller.runJavaScript(`window.__wylHarmonyReceive && window.__wylHarmonyReceive(${argument})`)
+        .catch(() => { /* The page may have already closed. */ });
     });
   }
 
@@ -54,6 +48,7 @@ struct Index {
           controller: this.controller,
         })
         .onLoadIntercept((event) => {
+          if (!event) return true;
           const url = event.data.getRequestUrl();
           // Strict security boundary: only load bundled rawfile assets
           return !(url.startsWith('resource://rawfile/') || url.startsWith('file://'));

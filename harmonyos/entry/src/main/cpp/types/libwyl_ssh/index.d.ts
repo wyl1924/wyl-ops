@@ -4,16 +4,25 @@ export interface ExecResult {
   code: number;
 }
 
-export interface SftpListing {
-  path: string;
-  entries: Array<{ name: string; type: 'dir' | 'file' | 'link'; size: number; mode: string; mtime: number }>;
+export interface SftpEntry {
+  name: string;
+  type: 'dir' | 'file' | 'link';
+  size: number;
+  mode: string;
+  mtime: number;
 }
 
-declare const wylSsh: {
+export interface SftpListing {
+  path: string;
+  entries: SftpEntry[];
+}
+
+interface WylSsh {
   isLibssh2Ready(): boolean;
   version(): string;
   probeHostKey(host: string, port: number, timeoutSec: number): Uint8Array;
-  connect(sessionId: string, host: string, port: number, user: string, auth: string, keyPath: string, secret: string, timeoutSec: number): void;
+  connect(sessionId: string, host: string, port: number, user: string, auth: string, keyPath: string,
+    secret: string, timeoutSec: number, expectedHostKey: Uint8Array): void;
   startShell(sessionId: string, cols: number, rows: number, onData: (data: string) => void, onExit: (reason: string) => void): void;
   write(sessionId: string, data: string): void;
   resize(sessionId: string, cols: number, rows: number): void;
@@ -25,6 +34,7 @@ declare const wylSsh: {
   sftpUpload(sessionId: string, localPath: string, remotePath: string, conflict: string): void;
   sftpDownload(sessionId: string, remotePath: string, localPath: string): void;
   close(sessionId: string): void;
-};
+}
 
+declare const wylSsh: WylSsh;
 export default wylSsh;

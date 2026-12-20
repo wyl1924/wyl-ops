@@ -1,0 +1,6 @@
+{
+  "string": [
+    { "name": "module_desc", "value": "WYL Ops 鸿蒙运维客户端入口模块" },
+    { "name": "entry_desc", "value": "WYL Ops 主界面" }
+  ]
+}

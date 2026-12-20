@@ -29,7 +29,7 @@ The Mac builds have ad hoc signatures and have not been notarized by Apple. The 
 
 For SSH, click **新建连接** (New connection) at the bottom left and enter the host, port and username. Verify the host fingerprint with your administrator the first time you connect. For RDP, click **Windows 远程桌面** (Windows Remote Desktop) in the sidebar. You can also [import existing connections](#importing-and-exporting-connections).
 
-All 25 screenshots in this guide were taken on macOS. Host addresses, account names and some paths are hidden.
+The 25 desktop screenshots below were taken on macOS. Host addresses, account names and some paths are hidden. See also the [iPhone simulator screenshot](#iphone-simulator).
 
 ## Features
 
@@ -219,15 +219,22 @@ Run these commands from the project root. Run `npm ci` before your first build.
 | Build and sync only the web assets for iOS and HarmonyOS | `npm run sync:mobile` |
 | Test the iOS Swift core library | `npm run test:ios` |
 | Build a debug app for the iOS Simulator | `bash ios/scripts/build-ios.sh` |
-| Build an unsigned HarmonyOS NEXT HAP after completing the project setup | `bash harmonyos/scripts/build-harmonyos.sh` |
+| Build an unsigned HarmonyOS NEXT release HAP | `bash harmonyos/scripts/build-harmonyos.sh release` |
+| Build an unsigned HarmonyOS NEXT debug HAP | `bash harmonyos/scripts/build-harmonyos.sh debug` |
 
 ### Mobile projects
 
-There are no published installers for iOS or HarmonyOS yet. Both build scripts sync the web assets automatically, so you can skip the separate `npm run sync:mobile` step.
+The iOS and HarmonyOS builds are for development. Sign the IPA or HAP before installing it on a physical device. Both scripts sync the web assets automatically.
 
 - **Android** requires JDK 17 and Android SDK 35. On Windows, replace `./android/gradlew` with `android\gradlew.bat`.
-- **iOS** requires the full Xcode installation on a Mac. The script syncs web assets, tests the Swift core library and builds a debug app for the simulator. To run on an iPhone, open `ios/WylOps.xcodeproj` in Xcode, configure signing and select your device.
-- **HarmonyOS NEXT** is still in development. Before running the script, install DevEco Studio and the HarmonyOS SDK (API 12) on a Mac and complete the Hvigor configuration. Sign the HAP before installing it on a device. Native SSH and SFTP require separate libssh2 and OpenSSL static libraries. See [CMakeLists.txt](harmonyos/entry/src/main/cpp/CMakeLists.txt) for the directory layout.
+- **iOS** requires Xcode on a Mac for local simulator builds. You can also run [Package iOS](.github/workflows/package-ios.yml) manually in GitHub Actions to produce a simulator app for Apple silicon, an unsigned IPA and an Xcode archive. To test on an iPhone, open `ios/WylOps.xcodeproj` in Xcode and configure signing.
+- **HarmonyOS NEXT** was built with Command Line Tools 6.1.1.280 for macOS and JDK 17. Set `HARMONY_CLI` to the extracted `command-line-tools` directory. On the first build, the [native dependency script](harmonyos/scripts/build-native-deps.sh) downloads and verifies OpenSSL and libssh2, then compiles both libraries for ARM64 and x86_64. The release and debug HAP files include both architectures. The default output directory is `release/mobile-0.1.0/`.
+
+### iPhone simulator
+
+This is the first launch of 0.1.0 on an iPhone simulator. Tap **新建连接** to add a server or **启用离线演示模式** to explore the app offline.
+
+<img src="screenshots/ios-simulator.png" width="330" alt="WYL Ops on an iPhone simulator with options to add a host or try the offline demo">
 
 ## Report a problem
 

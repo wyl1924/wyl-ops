@@ -95,7 +95,7 @@ export class TelnetSession {
       out.push(raw[i]);
       if (raw[i] === IAC) out.push(IAC);
     }
-    void this.tcp.send({ data: new Uint8Array(out).buffer }).catch(() => {});
+    this.sendRaw(out);
   }
 
   resize(cols: number, rows: number): void {
@@ -111,7 +111,7 @@ export class TelnetSession {
   }
 
   private sendRaw(bytes: number[]): void {
-    void this.tcp.send({ data: new Uint8Array(bytes).buffer }).catch(() => {});
+    this.tcp.send({ data: new Uint8Array(bytes).buffer }).catch(() => this.finish('Telnet 发送失败'));
   }
 
   private sendNaws(): void {
@@ -209,7 +209,7 @@ export class TelnetSession {
     const cb = this.onExitCb;
     this.onExitCb = null;
     this.onDataCb = null;
-    void this.tcp.close().catch(() => {});
+    this.tcp.close().catch(() => {});
     if (cb) cb(reason);
   }
 }

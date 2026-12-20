@@ -3,7 +3,9 @@
 #include <netdb.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <unistd.h>
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <cstring>
@@ -131,11 +133,12 @@ napi_value ProbeHostKey(napi_env env, napi_callback_info info) {
     napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
     std::string host = getStringArg(env, args[0]);
     int port = getIntArg(env, args[1]);
-    int timeoutSec = argc > 2 ? getIntArg(env, args[2]) : 15;
+    int timeoutSec = argc > 2 ? std::clamp(getIntArg(env, args[2]), 1, 300) : 15;
 
     int sock = tcpConnect(host, port, timeoutSec);
     if (sock < 0) return throwJsError(env, "无法连接到目标 SSH 服务器端口");
     LIBSSH2_SESSION* sess = libssh2_session_init();
+    if (sess) libssh2_session_set_timeout(sess, timeoutSec * 1000L);
     if (!sess || libssh2_session_handshake(sess, sock) != 0) {
         if (sess) libssh2_session_free(sess);
         ::close(sock);
@@ -166,27 +169,47 @@ napi_value ProbeHostKey(napi_env env, napi_callback_info info) {
 
 napi_value Connect(napi_env env, napi_callback_info info) {
 #ifdef WYL_HAS_LIBSSH2
-    size_t argc = 8;
-    napi_value args[8];
-    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    size_t argc = 9;
+    napi_value args[9] = {};
+    napi_typedarray_type keyType;
+    size_t expectedLength = 0;
+    void* expectedData = nullptr;
+    if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok || argc != 9 ||
+        napi_get_typedarray_info(env, args[8], &keyType, &expectedLength, &expectedData, nullptr, nullptr) != napi_ok ||
+        keyType != napi_uint8_array || !expectedData || expectedLength == 0) {
+        return throwJsError(env, "缺少已核验的 SSH 主机公钥，连接已取消");
+    }
+    const std::string expectedKey(static_cast<const char*>(expectedData), expectedLength);
     std::string sid = getStringArg(env, args[0]);
     std::string host = getStringArg(env, args[1]);
     int port = getIntArg(env, args[2]);
     std::string user = getStringArg(env, args[3]);
     std::string auth = getStringArg(env, args[4]);
     std::string keyPath = getStringArg(env, args[5]);
-    std::string secret = getStringArg(env, args[6]);
-    int timeoutSec = argc > 7 ? getIntArg(env, args[7]) : 15;
+    int timeoutSec = std::clamp(getIntArg(env, args[7]), 1, 300);
 
     int sock = tcpConnect(host, port, timeoutSec);
     if (sock < 0) return throwJsError(env, "无法连接到 SSH 主机");
     LIBSSH2_SESSION* sess = libssh2_session_init();
+    if (sess) libssh2_session_set_timeout(sess, timeoutSec * 1000L);
     if (!sess || libssh2_session_handshake(sess, sock) != 0) {
         if (sess) libssh2_session_free(sess);
         ::close(sock);
         return throwJsError(env, "SSH 协议握手失败");
     }
+    // The probe and authentication use separate connections. Only authenticate the approved host.
+    size_t actualLength = 0;
+    int actualType = 0;
+    const char* actualKey = libssh2_session_hostkey(sess, &actualLength, &actualType);
+    if (!actualKey || actualLength != expectedKey.size() ||
+        std::memcmp(actualKey, expectedKey.data(), actualLength) != 0) {
+        libssh2_session_disconnect(sess, "host-key-mismatch");
+        libssh2_session_free(sess);
+        ::close(sock);
+        return throwJsError(env, "SSH 主机公钥与已核验的公钥不一致，已在认证前停止连接");
+    }
     libssh2_keepalive_config(sess, 1, 30);
+    std::string secret = getStringArg(env, args[6]);
     int rc = -1;
     if (auth == "key") {
         rc = libssh2_userauth_publickey_fromfile(sess, user.c_str(), nullptr, keyPath.c_str(), secret.empty() ? nullptr : secret.c_str());
@@ -222,6 +245,7 @@ napi_value StartShell(napi_env env, napi_callback_info info) {
     napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
     auto h = findSession(getStringArg(env, args[0]));
     if (!h) return throwJsError(env, "SSH 会话已关闭");
+    if (h->readerThread.joinable()) return throwJsError(env, "当前 SSH 会话已启动终端");
     int cols = getIntArg(env, args[1]);
     int rows = getIntArg(env, args[2]);
 
@@ -239,7 +263,6 @@ napi_value StartShell(napi_env env, napi_callback_info info) {
             libssh2_channel_free(ch);
             return throwJsError(env, "无法启动远端 PTY Shell");
         }
-        libssh2_channel_set_blocking(ch, 0);
         h->shell = ch;
     }
 
@@ -251,7 +274,10 @@ napi_value StartShell(napi_env env, napi_callback_info info) {
             {
                 std::lock_guard<std::mutex> lk(h->mtx);
                 if (!h->shell) break;
+                // Blocking mode applies to the entire session, including SFTP and exec channels.
+                libssh2_session_set_blocking(h->session, 0);
                 n = libssh2_channel_read(h->shell, buf, sizeof(buf));
+                libssh2_session_set_blocking(h->session, 1);
                 if (n == 0 && libssh2_channel_eof(h->shell)) eof = true;
             }
             if (n > 0 && h->onDataTsfn) {

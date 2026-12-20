@@ -29,7 +29,7 @@ Mac 版仅做了本地签名，未经 Apple 公证。Windows 版没有代码签�
 
 连 Linux，点左下角的「新建连接」，填 SSH 地址、端口和用户名。第一次连接时，先和管理员核对主机指纹。连 Windows，点左边的「Windows 远程桌面」。已经在别处存过一批连接的，可以[批量导入](#会话导入与导出)。
 
-本页的 25 张截图都来自 Mac 客户端，已遮住主机地址、账号和部分路径。
+下面的 25 张桌面截图来自 Mac 客户端，已遮住主机地址、账号和部分路径。文末还有 [iPhone 模拟器截图](#iphone-模拟器)。
 
 ## 功能清单
 
@@ -219,15 +219,22 @@ npm run desktop
 | 只构建并同步 iOS 和鸿蒙的前端资源 | `npm run sync:mobile` |
 | 运行 iOS 的 Swift 核心库测试 | `npm run test:ios` |
 | 构建 iOS 模拟器调试版 | `bash ios/scripts/build-ios.sh` |
-| 构建鸿蒙未签名 HAP（需先补齐 Hvigor 配置） | `bash harmonyos/scripts/build-harmonyos.sh` |
+| 构建鸿蒙未签名发布包 | `bash harmonyos/scripts/build-harmonyos.sh release` |
+| 构建鸿蒙未签名调试包 | `bash harmonyos/scripts/build-harmonyos.sh debug` |
 
 ### 移动端工程
 
-iOS 和鸿蒙版尚未发布安装包。两个构建脚本都会自动同步前端资源，无需提前运行 `npm run sync:mobile`。
+iOS 和鸿蒙目前提供开发构建。未签名的 IPA 和 HAP 需要开发者签名才能在普通真机上安装。下面两个平台的脚本都会同步前端资源。
 
 - **Android** 需要 JDK 17 和 Android SDK 35。Windows 下把表中的 `./android/gradlew` 换成 `android\gradlew.bat`。
-- **iOS** 需要在 Mac 上安装完整的 Xcode。脚本会同步前端资源、测试 Swift 核心库，再构建模拟器调试版。要在 iPhone 上运行，请用 Xcode 打开 `ios/WylOps.xcodeproj`，配置开发者签名并选择设备。
-- **鸿蒙 HarmonyOS NEXT** 仍在开发中。运行脚本前，先在 Mac 上安装 DevEco Studio 和 HarmonyOS SDK（API 12），补齐 Hvigor 工程配置。真机安装还需要签名。原生 SSH 和 SFTP 需要另行提供 libssh2 和 OpenSSL 静态库，目录见 [CMakeLists.txt](harmonyos/entry/src/main/cpp/CMakeLists.txt)。
+- **iOS** 在 Mac 上安装完整的 Xcode 后，可以运行上面的脚本构建模拟器版。也可以在 GitHub Actions 手动运行 [Package iOS](.github/workflows/package-ios.yml)，获得 Apple 芯片 Mac 使用的模拟器包、未签名 IPA 和 Xcode 归档。真机调试时，用 Xcode 打开 `ios/WylOps.xcodeproj` 并配置签名。
+- **鸿蒙 HarmonyOS NEXT** 用 Mac 版 Command Line Tools 6.1.1.280 和 JDK 17 构建。将 `HARMONY_CLI` 指向解压后的 `command-line-tools` 目录。第一次运行时，[原生依赖脚本](harmonyos/scripts/build-native-deps.sh) 会下载并校验 OpenSSL 和 libssh2，再分别编译 ARM64 和 x86_64 两套库。两个 HAP 都包含这两种架构，默认保存在 `release/mobile-0.1.0/`。
+
+### iPhone 模拟器
+
+这是 0.1.0 在 iPhone 模拟器上第一次启动时的界面。点「新建连接」可以添加自己的服务器，也可以先用「启用离线演示模式」看看各个页面。
+
+<img src="screenshots/ios-simulator.png" width="330" alt="iPhone 模拟器中首次启动 WYL Ops，显示添加第一台主机和离线演示入口">
 
 ## 反馈问题
 
