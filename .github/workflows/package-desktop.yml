@@ -1,0 +1,131 @@
+name: Package desktop installer
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing draft release tag (vX.Y.Z)
+        required: true
+      target:
+        description: Platform
+        required: true
+        type: choice
+        options:
+          - windows-x64
+          - mac-x64
+          - mac-arm64
+
+permissions:
+  contents: read
+
+env:
+  TAG: ${{ inputs.tag }}
+  TARGET: ${{ inputs.target }}
+
+jobs:
+  draft:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      sha: ${{ steps.release.outputs.sha }}
+    steps:
+      - id: release
+        name: Check the draft and resolve its source commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          sha=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json isDraft,targetCommitish --jq 'select(.isDraft) | .targetCommitish')
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: draft
+    runs-on: ${{ inputs.target == 'windows-x64' && 'windows-latest' || 'macos-latest' }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.draft.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.14.0'
+      - name: Build the frontend from the release commit
+        shell: bash
+        run: |
+          set -eu
+          version=$(node -p 'require("./package.json").version')
+          test "$TAG" = "v$version"
+          npm ci --replace-registry-host=always --registry=https://registry.npmjs.org --no-audit
+          npm run typecheck
+          npm run build
+          mkdir packages
+      - name: Build and install the Windows package
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & .\node_modules\.bin\electron-builder.cmd --win nsis --x64 --publish never
+          if ($LASTEXITCODE -ne 0) { throw 'Packaging failed' }
+          $files = @(Get-ChildItem release -File -Filter '*.exe')
+          if ($files.Count -ne 1) { throw 'Expected exactly one installer' }
+          $dest = Join-Path $env:RUNNER_TEMP 'WylOpsTest'
+          $install = Start-Process $files[0].FullName -ArgumentList "/S /D=$dest" -PassThru -Wait
+          if ($install.ExitCode -ne 0) { throw "Installer failed with code $($install.ExitCode)" }
+          $app = Join-Path $dest 'WYL Ops.exe'
+          if (!(Test-Path "$dest\resources\app.asar")) { throw 'Missing app.asar' }
+          $env:WYL_DATA_DIR = Join-Path $env:RUNNER_TEMP 'WylOpsData'
+          $proc = Start-Process $app -PassThru
+          try {
+            if (!$proc.WaitForInputIdle(30000)) { throw 'Window did not start' }
+            Start-Sleep -Seconds 5
+            $proc.Refresh()
+            if ($proc.HasExited -or !$proc.MainWindowHandle) { throw 'No main window' }
+            Write-Host "Started $($proc.MainWindowTitle)"
+          } finally {
+            if (!$proc.HasExited) { Stop-Process -Id $proc.Id }
+          }
+          Move-Item $files[0].FullName "packages/WYL-Ops-$($env:TAG.Substring(1))-windows-x64.exe"
+      - name: Build and verify the macOS disk image
+        if: runner.os == 'macOS'
+        run: |
+          set -eu
+          arch=${TARGET#mac-}
+          node_modules/.bin/electron-builder --mac dmg "--$arch" --publish never -c.mac.identity=- -c.mac.hardenedRuntime=false
+          app=$(find release -maxdepth 2 -name 'WYL Ops.app' -print -quit)
+          codesign --verify --deep --strict "$app"
+          file "$app/Contents/MacOS/WYL Ops"
+          hdiutil verify release/*.dmg
+          mv release/*.dmg "packages/WYL-Ops-${TAG#v}-$TARGET.dmg"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer
+          path: packages/*
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
+  attach:
+    needs: [draft, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: installer
+          path: packages
+      - name: Attach to the same draft without overwriting assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE: ${{ needs.draft.outputs.sha }}
+        run: |
+          set -eu
+          sha=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json isDraft,targetCommitish --jq 'select(.isDraft) | .targetCommitish')
+          test "$sha" = "$SOURCE"
+          sha256sum packages/*
+          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" packages/*
