@@ -1,40 +1,33 @@
 # WYL Ops
 
-简体中文 · [English](README.en.md)
+简体中文 · [English](README.en.md) · [下载客户端](#下载客户端) · [功能清单](#功能清单) · [从源码运行](#从源码运行桌面版)
 
-WYL Ops 是一款中文服务器管理工具，支持 SSH 终端、SFTP 文件传输和 Windows 远程桌面（RDP）。
-
-服务器可以按项目分组，再分成开发、测试和生产环境。通过 SSH 登录 Linux 后，终端右侧会显示这台服务器的负载、内存、磁盘用量和网络流量。
+我平时在 Mac 上用 WYL Ops 管服务器。常连的 Linux 和 Windows 机器都放在左边，按开发、测试、生产分了组。有时候记不清机器名，只记得 IP 的最后几位，输进去也能搜到。
 
 ![WYL Ops 主窗口，左侧是服务器列表，中间是 SSH 终端，右侧是设备看板](screenshots/terminal.png)
 
-本仓库包含 [前端](src/)、[桌面客户端](desktop/)、[Android](android/)、[iOS](ios/) 和 [HarmonyOS NEXT](harmonyos/) 工程，以及 [测试](tests/)。本页的 25 张截图来自 macOS 版，主机地址、账号和部分目录信息已隐藏。
+看日志时想顺手翻一下配置文件，点终端上方的「SFTP」就能打开这台机器的目录。要是你改到一半，别人先保存了，WYL Ops 会保留你写的内容，让你对照一下两边分别改了哪几行。
 
-## 从源码运行桌面版
+## 下载客户端
 
-先安装 Node.js 22.12 或更高版本、npm 和系统 OpenSSH 客户端，再从项目根目录运行以下命令。macOS 构建使用的是 Node.js 22.14。
+| 电脑或手机 | 下载安装包 | 安装方法 |
+| --- | --- | --- |
+| Windows 10 / 11，64 位 Intel 或 AMD | [Windows 安装程序](https://github.com/wyl1924/wyl-ops/releases/download/v0.1.0/WYL-Ops-0.1.0-windows-x64.exe) | 双击 EXE，按提示选择安装目录。连接 SSH 需要系统的 OpenSSH 客户端 |
+| Mac，Apple 芯片（M 系列） | [Mac 版 DMG](https://github.com/wyl1924/wyl-ops/releases/download/v0.1.0/WYL-Ops-0.1.0-mac-arm64.dmg) | macOS 13 及以上。打开 DMG，把 WYL Ops 拖进「应用程序」 |
+| Mac，Intel 处理器 | [Intel Mac 版 DMG](https://github.com/wyl1924/wyl-ops/releases/download/v0.1.0/WYL-Ops-0.1.0-mac-x64.dmg) | macOS 13 及以上。打开 DMG，把 WYL Ops 拖进「应用程序」 |
+| Android 8.0 及以上 | [安卓版 APK](https://github.com/wyl1924/wyl-ops/releases/download/v0.1.0/WYL-Ops-0.1.0-android.apk) | 在手机上打开 APK 安装。如果提示更新 Android System WebView，请先更新 |
 
-```bash
-npm ci
-npm run build
-npm run desktop
-```
+Mac 上点左上角的苹果菜单，打开「关于本机」，就能看到芯片或处理器型号。
 
-`npm run dev` 只启动前端开发服务器。要连接真实主机，请启动 Electron 桌面客户端。首次连接前，请向服务器管理员核对 SSH 主机指纹。
+[0.1.0 发布说明](https://github.com/wyl1924/wyl-ops/releases/tag/v0.1.0) · [下载 SHA-256 校验值](https://github.com/wyl1924/wyl-ops/releases/download/v0.1.0/SHA256SUMS.txt)
 
-| 任务 | 命令 |
-| --- | --- |
-| 类型检查 | `npm run typecheck` |
-| 运行本地测试 | `npm test` |
-| 构建 macOS 应用目录 | `npm run pack:mac` |
-| 构建 macOS 安装包 | `npm run dist:mac` |
-| 在 Windows 上构建安装包 | `npm run dist:win` |
+Mac 版仅做了本地签名，未经 Apple 公证。Windows 版没有代码签名证书。首次打开时系统可能会提示无法验证开发者。
 
-## 移动端工程
+## 第一次连接
 
-- **Android** 需要 JDK 17 和 Android SDK 35。先执行 `npm run build`，再在项目根目录执行 `./android/gradlew -p android testDebugUnitTest assembleDebug`。Windows 下使用 `android\gradlew.bat`。
-- **iOS** 先运行 `npm run sync:mobile` 同步前端资源，再用 Xcode 打开 `ios/WylOps.xcodeproj`。`npm run test:ios` 只测试 Swift 核心库。
-- **HarmonyOS NEXT** 仍在开发中。`npm run sync:mobile` 会同步网页资源。打包还需要在 DevEco Studio 中补齐 Hvigor 工程配置和签名。原生 SSH 所需的 libssh2 和 OpenSSL 静态库没有随源码提供，目录要求见 [CMakeLists.txt](harmonyos/entry/src/main/cpp/CMakeLists.txt)。
+连 Linux，点左下角的「新建连接」，填 SSH 地址、端口和用户名。第一次连接时，先和管理员核对主机指纹。连 Windows，点左边的「Windows 远程桌面」。已经在别处存过一批连接的，可以[批量导入](#会话导入与导出)。
+
+本页的 25 张截图都来自 Mac 客户端，已遮住主机地址、账号和部分路径。
 
 ## 功能清单
 
@@ -135,7 +128,7 @@ HTTP 检测分别记录 DNS 解析、TCP 连接、TLS 握手、收到首字节�
 
 ![项目概览](screenshots/project.png)
 
-图里的服务器已经连上了 SSH，但左侧的复选框还是空的。只有在「部署升级」中勾选的主机才会收到更新。切回 SSH 查日志不会改变已选的发布目标。
+下图里这台机器已经连上了 SSH，左边的框还没勾，所以这次不会给它发版。要更新哪几台，就在「部署升级」里勾哪几台。中途切出去查日志，回来后选的还是原来那几台。
 
 ![开发环境里有一台已连接的主机，尚未勾选](screenshots/deploy.png)
 
@@ -193,8 +186,34 @@ macOS 默认用 `⌘B` 切换主机列表，`⌘I` 切换右侧看板。修改�
 
 ![搜索、分屏、主机列表和看板的快捷键](screenshots/shortcuts.png)
 
-## 平台和问题反馈
+## 从源码运行桌面版
 
-以上操作以 macOS 版为例。Windows、Android、iOS 和 HarmonyOS NEXT 版的开发和测试进度各不相同。
+本仓库包含 [前端](src/)、[桌面客户端](desktop/)、[Android](android/)、[iOS](ios/) 和 [HarmonyOS NEXT](harmonyos/) 工程，以及 [测试](tests/)。
+
+先安装 Node.js 22.12 或更高版本、npm 和系统 OpenSSH 客户端，再从项目根目录运行以下命令。macOS 构建使用的是 Node.js 22.14。
+
+```bash
+npm ci
+npm run build
+npm run desktop
+```
+
+`npm run dev` 只启动前端开发服务器。要连接真实主机，请启动 Electron 桌面客户端。首次连接前，请向服务器管理员核对 SSH 主机指纹。
+
+| 任务 | 命令 |
+| --- | --- |
+| 类型检查 | `npm run typecheck` |
+| 运行本地测试 | `npm test` |
+| 构建 macOS 应用目录 | `npm run pack:mac` |
+| 构建 macOS 安装包 | `npm run dist:mac` |
+| 在 Windows 上构建安装包 | `npm run dist:win` |
+
+## 移动端工程
+
+- **Android** 需要 JDK 17 和 Android SDK 35。先执行 `npm run build`，再在项目根目录执行 `./android/gradlew -p android testDebugUnitTest assembleDebug`。Windows 下使用 `android\gradlew.bat`。
+- **iOS** 先运行 `npm run sync:mobile` 同步前端资源，再用 Xcode 打开 `ios/WylOps.xcodeproj`。`npm run test:ios` 只测试 Swift 核心库。
+- **HarmonyOS NEXT** 仍在开发中。`npm run sync:mobile` 会同步网页资源。打包还需要在 DevEco Studio 中补齐 Hvigor 工程配置和签名。原生 SSH 所需的 libssh2 和 OpenSSL 静态库没有随源码提供，目录要求见 [CMakeLists.txt](harmonyos/entry/src/main/cpp/CMakeLists.txt)。
+
+## 反馈问题
 
 在 [GitHub Issues](https://github.com/wyl1924/wyl-ops/issues) 提交问题时，请注明系统版本、操作步骤和实际结果。上传截图前请遮住主机地址、账号、凭据和业务数据。

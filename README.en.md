@@ -1,40 +1,35 @@
 # WYL Ops
 
-[简体中文](README.md) · English
+[简体中文](README.md) · English · [Download](#download) · [Features](#features) · [Build from source](#run-the-desktop-app-from-source)
 
-WYL Ops is a server management app with a Chinese interface. It supports SSH terminals, SFTP file transfers and Windows Remote Desktop (RDP).
-
-You can group servers by project and environment. When you connect to a Linux server over SSH, the panel beside the terminal shows the server’s load, memory usage, disk space and network traffic.
+I use WYL Ops on my Mac to manage Linux and Windows servers. In the sidebar, I group them by environment. If all I remember about a machine is the last few digits of its IP address, I can type those into the search box.
 
 ![The server list on the left, SSH terminal in the middle and host metrics on the right](screenshots/terminal.png)
 
-The repository contains the [frontend](src/), [desktop client](desktop/), [Android](android/), [iOS](ios/) and [HarmonyOS NEXT](harmonyos/) projects, and [tests](tests/). The 25 screenshots on this page come from the macOS client. Host addresses, account names and some file paths are hidden.
+When a log entry sends me looking for a config file, I click **SFTP** above the terminal. It opens the files on the host I’m already connected to. If someone else saves a change while I’m editing, WYL Ops keeps my edits and lets me compare the two versions line by line.
 
-## Run the desktop app from source
+## Download
 
-Install Node.js 22.12 or later, npm and the system OpenSSH client. Run these commands from the project root. The macOS build was tested with Node.js 22.14.
+The app interface is in Simplified Chinese.
 
-```bash
-npm ci
-npm run build
-npm run desktop
-```
+| Device | Installer | Installation |
+| --- | --- | --- |
+| Windows 10 or 11, Intel or AMD x64 | [Windows EXE](https://github.com/wyl1924/wyl-ops/releases/download/v0.1.0/WYL-Ops-0.1.0-windows-x64.exe) | Run the installer and choose an installation folder. SSH requires Windows OpenSSH Client. |
+| Apple silicon Mac, macOS 13 or later | [Apple silicon DMG](https://github.com/wyl1924/wyl-ops/releases/download/v0.1.0/WYL-Ops-0.1.0-mac-arm64.dmg) | Open the disk image and drag WYL Ops into Applications. |
+| Intel Mac, macOS 13 or later | [Intel DMG](https://github.com/wyl1924/wyl-ops/releases/download/v0.1.0/WYL-Ops-0.1.0-mac-x64.dmg) | Open the disk image and drag WYL Ops into Applications. |
+| Android 8.0 or later | [Android APK](https://github.com/wyl1924/wyl-ops/releases/download/v0.1.0/WYL-Ops-0.1.0-android.apk) | Open the APK on your phone. Update Android System WebView if prompted. |
 
-`npm run dev` starts the frontend development server only. Use the Electron desktop app to connect to a server. Verify the SSH host fingerprint with your administrator before accepting it.
+To check which Mac you have, open the Apple menu and choose **About This Mac**. Look for the chip or processor name.
 
-| Task | Command |
-| --- | --- |
-| Check types | `npm run typecheck` |
-| Run local tests | `npm test` |
-| Build the macOS app bundle | `npm run pack:mac` |
-| Package the macOS app | `npm run dist:mac` |
-| Build the installer on Windows | `npm run dist:win` |
+[0.1.0 release notes](https://github.com/wyl1924/wyl-ops/releases/tag/v0.1.0) · [SHA-256 checksums](https://github.com/wyl1924/wyl-ops/releases/download/v0.1.0/SHA256SUMS.txt)
 
-## Mobile projects
+The Mac builds have ad hoc signatures and have not been notarized by Apple. The Windows installer is unsigned. Your system may warn that it cannot verify the publisher.
 
-- **Android** requires JDK 17 and Android SDK 35. Run `npm run build`, then `./android/gradlew -p android testDebugUnitTest assembleDebug` from the project root. On Windows, use `android\gradlew.bat`.
-- **iOS** requires Xcode. Run `npm run sync:mobile` to copy the web assets, then open `ios/WylOps.xcodeproj`. The `npm run test:ios` command tests the Swift core library only.
-- **HarmonyOS NEXT** is still in development. Run `npm run sync:mobile` to copy web assets. Packaging requires additional Hvigor project configuration and signing in DevEco Studio. Native SSH needs libssh2 and OpenSSL static libraries, which are not bundled. See [CMakeLists.txt](harmonyos/entry/src/main/cpp/CMakeLists.txt) for the expected directory layout.
+## First connection
+
+For SSH, click **新建连接** (New connection) at the bottom left and enter the host, port and username. Verify the host fingerprint with your administrator the first time you connect. For RDP, click **Windows 远程桌面** (Windows Remote Desktop) in the sidebar. You can also [import existing connections](#importing-and-exporting-connections).
+
+All 25 screenshots in this guide were taken on macOS. Host addresses, account names and some paths are hidden.
 
 ## Features
 
@@ -193,8 +188,34 @@ On macOS, `⌘B` toggles the host list and `⌘I` toggles the metrics panel by d
 
 ![Shortcuts for search, split panes, the host list and metrics](screenshots/shortcuts.png)
 
-## Platforms and bug reports
+## Run the desktop app from source
 
-This guide covers macOS. The Windows, Android, iOS and HarmonyOS NEXT versions are at different stages of development and testing.
+The repository contains the [frontend](src/), [desktop client](desktop/), [Android](android/), [iOS](ios/) and [HarmonyOS NEXT](harmonyos/) projects, and [tests](tests/).
+
+Install Node.js 22.12 or later, npm and the system OpenSSH client. Run these commands from the project root. The macOS build was tested with Node.js 22.14.
+
+```bash
+npm ci
+npm run build
+npm run desktop
+```
+
+`npm run dev` starts the frontend development server only. Use the Electron desktop app to connect to a server. Verify the SSH host fingerprint with your administrator before accepting it.
+
+| Task | Command |
+| --- | --- |
+| Check types | `npm run typecheck` |
+| Run local tests | `npm test` |
+| Build the macOS app bundle | `npm run pack:mac` |
+| Package the macOS app | `npm run dist:mac` |
+| Build the installer on Windows | `npm run dist:win` |
+
+## Mobile projects
+
+- **Android** requires JDK 17 and Android SDK 35. Run `npm run build`, then `./android/gradlew -p android testDebugUnitTest assembleDebug` from the project root. On Windows, use `android\gradlew.bat`.
+- **iOS** requires Xcode. Run `npm run sync:mobile` to copy the web assets, then open `ios/WylOps.xcodeproj`. The `npm run test:ios` command tests the Swift core library only.
+- **HarmonyOS NEXT** is still in development. Run `npm run sync:mobile` to copy web assets. Packaging requires additional Hvigor project configuration and signing in DevEco Studio. Native SSH needs libssh2 and OpenSSL static libraries, which are not bundled. See [CMakeLists.txt](harmonyos/entry/src/main/cpp/CMakeLists.txt) for the expected directory layout.
+
+## Report a problem
 
 When [reporting a bug](https://github.com/wyl1924/wyl-ops/issues), include the OS version, steps to reproduce the problem and what happened. Please remove host addresses, account names, credentials and business data from screenshots.
