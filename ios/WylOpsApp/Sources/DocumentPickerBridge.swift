@@ -90,7 +90,7 @@ final class IosDocumentPickerBridge: NSObject, DocumentPickerProvider, UIDocumen
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
-    private static func topViewController() -> UIViewController? {
+    @MainActor private static func topViewController() -> UIViewController? {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         let keyWin = scenes.flatMap { $0.windows }.first { $0.isKeyWindow }
         var top = keyWin?.rootViewController

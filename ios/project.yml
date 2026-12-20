@@ -3,13 +3,20 @@ options:
   bundleIdPrefix: cn.wyl
   deploymentTarget:
     iOS: "16.0"
-  xcodeVersion: "15.4"
+  xcodeVersion: "16.0"
 packages:
   WylOpsCore:
     path: WylOpsCore
   Citadel:
     url: https://github.com/orlandos-nl/Citadel.git
-    from: "0.7.0"
+    # Citadel 0.12 requires iOS 17. Keep the iOS 16 deployment target.
+    exactVersion: "0.11.1"
+  swift-nio:
+    url: https://github.com/apple/swift-nio.git
+    exactVersion: "2.84.0"
+  swift-nio-ssh:
+    url: https://github.com/Joannis/swift-nio-ssh.git
+    exactVersion: "0.3.4"
 targets:
   WylOps:
     type: application
@@ -22,12 +29,44 @@ targets:
         type: folder
     info:
       path: WylOpsApp/Info.plist
+      properties:
+        CFBundleDisplayName: WYL Ops
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        NSLocalNetworkUsageDescription: WYL Ops 需要访问本地网络，以连接你选择的局域网服务器并进行网络诊断。
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: cn.wyl.ops
-        SWIFT_VERSION: "5.10"
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.0"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "1,2"
     dependencies:
       - package: WylOpsCore
       - package: Citadel
         product: Citadel
+      - package: swift-nio
+        product: NIO
+      - package: swift-nio-ssh
+        product: NIOSSH
+schemes:
+  WylOps:
+    build:
+      targets:
+        WylOps: all
+    run:
+      config: Debug
+    archive:
+      config: Release

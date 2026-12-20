@@ -1,0 +1,67 @@
+name: Package iOS
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/ios-package]
+    paths:
+      - ios/**
+      - .github/workflows/package-ios.yml
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [iphoneos, iphonesimulator]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.14.0
+      - name: Build web assets
+        run: |
+          npm ci --replace-registry-host=always --registry=https://registry.npmjs.org --no-audit
+          npm run sync:mobile
+          xcodebuild -version
+      - name: Build and check iOS app
+        env:
+          PLATFORM: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          version=$(node -p 'require("./package.json").version')
+          mkdir -p packages
+          args=(-project ios/WylOps.xcodeproj -scheme WylOps -derivedDataPath "$RUNNER_TEMP/DerivedData" -sdk "$PLATFORM" -configuration Release)
+          if [[ "$PLATFORM" == iphoneos ]]; then
+            xcodebuild "${args[@]}" -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/WylOps.xcarchive" CODE_SIGNING_ALLOWED=NO archive
+            app="$RUNNER_TEMP/WylOps.xcarchive/Products/Applications/WylOps.app"
+          else
+            xcodebuild "${args[@]}" -destination 'generic/platform=iOS Simulator' ARCHS=arm64 ONLY_ACTIVE_ARCH=NO build
+            app="$RUNNER_TEMP/DerivedData/Build/Products/Release-iphonesimulator/WylOps.app"
+          fi
+          test -s "$app/web/index.html"
+          test -s "$app/Assets.car"
+          file "$app/WylOps"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")" = cn.wyl.ops
+          if [[ "$PLATFORM" == iphoneos ]]; then
+            mkdir Payload
+            ditto "$app" Payload/WylOps.app
+            ditto -c -k --keepParent --norsrc Payload "packages/WYL-Ops-$version-ios-unsigned.ipa"
+            ditto -c -k --keepParent --norsrc "$RUNNER_TEMP/WylOps.xcarchive" "packages/WYL-Ops-$version-ios.xcarchive.zip"
+          else
+            ditto -c -k --keepParent --norsrc "$app" "packages/WYL-Ops-$version-ios-simulator-arm64.zip"
+          fi
+          shasum -a 256 packages/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WYL-Ops-${{ matrix.target }}
+          path: packages/*
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: error

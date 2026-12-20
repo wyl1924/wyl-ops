@@ -10,10 +10,12 @@
 		074C028DC90FF1511C6E4020 /* Citadel in Frameworks */ = {isa = PBXBuildFile; productRef = F6897F94E259D827E375DF98 /* Citadel */; };
 		29E88579B414621A08D8B500 /* WylOpsCore in Frameworks */ = {isa = PBXBuildFile; productRef = 6BF95734395169D3B729618A /* WylOpsCore */; };
 		2C6A711025DF0B735F36BBCA /* WylOpsApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70B6031C762B770FACC2DF71 /* WylOpsApp.swift */; };
+		4CD26612D8BD81C9D96EA3C1 /* NIOSSH in Frameworks */ = {isa = PBXBuildFile; productRef = D4999DBAE716DC987B5EEF87 /* NIOSSH */; };
 		80A5F5ACC5B266938553DF09 /* CitadelSshProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13CE3E2D07F5F7650AD2AB78 /* CitadelSshProvider.swift */; };
 		9681202D0E4EEDA9E0026DE6 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 21BC9D5F1FC077699F07C1AB /* Assets.xcassets */; };
 		B9711912FC61012F5D179EC1 /* WebViewHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3E0C3EF87ADA6A95A262446 /* WebViewHost.swift */; };
 		CF3F060C5ADB499A9C3DE642 /* web in Resources */ = {isa = PBXBuildFile; fileRef = 7537E85392BBE46514737DE1 /* web */; };
+		D78F214997D14E3521F5001D /* NIO in Frameworks */ = {isa = PBXBuildFile; productRef = 0C28E2699626C46EEAE0BD1E /* NIO */; };
 		F4BC0D146D4ECBC642C49D52 /* DocumentPickerBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7FCE666DCAB4197BA32D7ACD /* DocumentPickerBridge.swift */; };
 /* End PBXBuildFile section */
 
@@ -35,6 +37,8 @@
 			files = (
 				29E88579B414621A08D8B500 /* WylOpsCore in Frameworks */,
 				074C028DC90FF1511C6E4020 /* Citadel in Frameworks */,
+				D78F214997D14E3521F5001D /* NIO in Frameworks */,
+				4CD26612D8BD81C9D96EA3C1 /* NIOSSH in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -108,6 +112,8 @@
 			packageProductDependencies = (
 				6BF95734395169D3B729618A /* WylOpsCore */,
 				F6897F94E259D827E375DF98 /* Citadel */,
+				0C28E2699626C46EEAE0BD1E /* NIO */,
+				D4999DBAE716DC987B5EEF87 /* NIOSSH */,
 			);
 			productName = WylOps;
 			productReference = 586ACCF51C3028C4B7A1562A /* WylOps.app */;
@@ -120,7 +126,7 @@
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = YES;
-				LastUpgradeCheck = 1540;
+				LastUpgradeCheck = 1600;
 				TargetAttributes = {
 				};
 			};
@@ -135,6 +141,8 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				DCEB1623404B4053264FAE8D /* XCRemoteSwiftPackageReference "Citadel" */,
+				F87812307BF1F0D83ED5241A /* XCRemoteSwiftPackageReference "swift-nio" */,
+				9B22554750D81EA3306D9959 /* XCRemoteSwiftPackageReference "swift-nio-ssh" */,
 				18A8C6DC6B44D96A215F508C /* XCLocalSwiftPackageReference "WylOpsCore" */,
 			);
 			preferredProjectObjectVersion = 77;
@@ -177,10 +185,13 @@
 		00A1F6774792145E7C16D246 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CURRENT_PROJECT_VERSION = 1;
 				INFOPLIST_FILE = WylOpsApp/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				MARKETING_VERSION = 0.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = cn.wyl.ops;
-				SWIFT_VERSION = 5.10;
+				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Release;
@@ -204,10 +215,13 @@
 		D44EAC3A6108FF4D9A675B2C /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CURRENT_PROJECT_VERSION = 1;
 				INFOPLIST_FILE = WylOpsApp/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				MARKETING_VERSION = 0.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = cn.wyl.ops;
-				SWIFT_VERSION = 5.10;
+				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Debug;
@@ -243,20 +257,46 @@
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCRemoteSwiftPackageReference section */
+		9B22554750D81EA3306D9959 /* XCRemoteSwiftPackageReference "swift-nio-ssh" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/Joannis/swift-nio-ssh.git";
+			requirement = {
+				kind = exactVersion;
+				version = 0.3.4;
+			};
+		};
 		DCEB1623404B4053264FAE8D /* XCRemoteSwiftPackageReference "Citadel" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/orlandos-nl/Citadel.git";
 			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 0.7.0;
+				kind = exactVersion;
+				version = 0.11.1;
+			};
+		};
+		F87812307BF1F0D83ED5241A /* XCRemoteSwiftPackageReference "swift-nio" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/apple/swift-nio.git";
+			requirement = {
+				kind = exactVersion;
+				version = 2.84.0;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		0C28E2699626C46EEAE0BD1E /* NIO */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = F87812307BF1F0D83ED5241A /* XCRemoteSwiftPackageReference "swift-nio" */;
+			productName = NIO;
+		};
 		6BF95734395169D3B729618A /* WylOpsCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = WylOpsCore;
+		};
+		D4999DBAE716DC987B5EEF87 /* NIOSSH */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 9B22554750D81EA3306D9959 /* XCRemoteSwiftPackageReference "swift-nio-ssh" */;
+			productName = NIOSSH;
 		};
 		F6897F94E259D827E375DF98 /* Citadel */ = {
 			isa = XCSwiftPackageProductDependency;

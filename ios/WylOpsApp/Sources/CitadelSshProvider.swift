@@ -29,7 +29,7 @@ final class CitadelSshProvider: SshTransportProvider, @unchecked Sendable {
         } else if auth == "key" {
             let keyPath = (params["keyPath"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let pem = try String(contentsOfFile: keyPath, encoding: .utf8)
-            authMethod = try .ed25519(username: user, privateKey: .init(fromOpenSSHPrivateKey: pem, decryptionKey: resolvedSecret.isEmpty ? nil : Data(resolvedSecret.utf8)))
+            authMethod = try .ed25519(username: user, privateKey: .init(sshEd25519: pem, decryptionKey: resolvedSecret.isEmpty ? nil : Data(resolvedSecret.utf8)))
         } else {
             throw NSError(domain: "WylOps.SSH", code: 11, userInfo: [NSLocalizedDescriptionKey: "不支持的认证方式：\(auth)"])
         }
@@ -175,18 +175,18 @@ private final class CitadelSshSession: SshSessionProtocol, @unchecked Sendable {
         let data = try Data(contentsOf: URL(fileURLWithPath: localPath))
         let sftp = try await client.openSFTP()
         defer { Task { try? await sftp.close() } }
-        let flags: SFTPFile.OpenFlags = conflict == "overwrite" ? [.write, .create, .truncate] : [.write, .create, .exclusive]
-        let file = try await sftp.openFile(filePath: remotePath, flags: flags)
-        defer { Task { try? await file.close() } }
-        try await file.write(ByteBuffer(data: data))
+        let flags: SFTPOpenFileFlags = conflict == "overwrite" ? [.write, .create, .truncate] : [.write, .create, .forceCreate]
+        try await sftp.withFile(filePath: remotePath, flags: flags) { file in
+            try await file.write(ByteBuffer(bytes: data))
+        }
     }
 
     func sftpDownload(remotePath: String, localPath: String) async throws -> Bool {
         let sftp = try await client.openSFTP()
         defer { Task { try? await sftp.close() } }
-        let file = try await sftp.openFile(filePath: remotePath, flags: .read)
-        defer { Task { try? await file.close() } }
-        let buf = try await file.readAll()
+        let buf = try await sftp.withFile(filePath: remotePath, flags: .read) { file in
+            try await file.readAll()
+        }
         let outURL = localPath.isEmpty
             ? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
                 .appendingPathComponent((remotePath as NSString).lastPathComponent)
