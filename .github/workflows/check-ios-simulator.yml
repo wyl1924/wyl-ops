@@ -1,0 +1,49 @@
+name: Check iOS simulator startup
+on:
+  workflow_dispatch:
+    inputs:
+      build:
+        description: Successful Package iOS run ID
+        required: true
+  push:
+    branches: [codex/ios-package]
+    paths: [.github/workflows/check-ios-simulator.yml]
+
+permissions:
+  actions: read
+  contents: read
+jobs:
+  launch:
+    runs-on: macos-latest
+    timeout-minutes: 12
+    steps:
+      - name: Select a successful local iOS build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD: ${{ inputs.build }}
+        run: |
+          set -eu
+          id="$BUILD"
+          if [[ -z "$id" ]]; then
+            id=$(gh run list -R "$GITHUB_REPOSITORY" --branch "$GITHUB_REF_NAME" --status success --json databaseId,workflowName --jq '[.[]|select(.workflowName == "Package iOS")][0].databaseId')
+          fi
+          [[ "$id" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id" | jq -e --arg repo "$GITHUB_REPOSITORY" '.head_repository.full_name==$repo and .conclusion=="success" and .path==".github/workflows/package-ios.yml" and (.event=="push" or .event=="workflow_dispatch")'
+          gh run download "$id" -R "$GITHUB_REPOSITORY" -n WYL-Ops-iphonesimulator
+      - name: Install and launch on an iPhone simulator
+        run: |
+          set -euo pipefail
+          ditto -xk WYL-Ops-*-ios-simulator-arm64.zip "$RUNNER_TEMP/App"
+          device=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key | contains("iOS")) | .value[] | select(.name | startswith("iPhone"))][0].udid')
+          test "$device" != null
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl install "$device" "$RUNNER_TEMP/App/WylOps.app"
+          xcrun simctl launch "$device" cn.wyl.ops
+          sleep 12
+          xcrun simctl io "$device" screenshot ios-simulator.png
+          xcrun simctl terminate "$device" cn.wyl.ops
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-launch
+          path: ios-simulator.png
+          retention-days: 1
