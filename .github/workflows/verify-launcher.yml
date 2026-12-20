@@ -1,0 +1,81 @@
+name: Verify the Android 0.1.0 launcher icon
+on:
+  push:
+    branches: [codex/android-icon-check]
+permissions:
+  contents: read
+jobs:
+  upgrade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Verify both signed APKs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          mkdir shots
+          gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/909237427" > original.apk
+          gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/909770052" > updated.apk
+          echo '39b4bff5116913e3b6504e7ea8e9f8f6b2b7ab7b2e37ed21cbb98cb79aa363b0  original.apk' | sha256sum -c -
+          echo 'e7db18dda8f7c72742cc56b254d27767718efcc4a3ca668ee3ea6d14e089a83a  updated.apk' | sha256sum -c -
+      - name: Start an Android 14 emulator and test the in-place update
+        run: |
+          set -eu
+          sudo chown "$USER" /dev/kvm
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          image='system-images;android-34;google_apis;x86_64'
+          sdkmanager --install 'emulator' "$image" > "$RUNNER_TEMP/setup.log" || { tail -c 1200 "$RUNNER_TEMP/setup.log"; exit 1; }
+          echo no | avdmanager create avd -n icon -k "$image" --device pixel_6
+          emulator -avd icon -no-window -gpu swiftshader_indirect -no-audio -no-boot-anim -no-snapshot -no-metrics -no-skin </dev/null > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          trap 'tail -35 "$RUNNER_TEMP/emulator.log"' ERR
+          timeout 150 adb wait-for-device
+          for i in {1..100}; do
+            if [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]]; then break; fi
+            sleep 2
+          done
+          adb shell getprop sys.boot_completed | grep 1
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
+          adb shell wm size 1080x2400
+          adb shell wm density 400
+          adb shell input keyevent 82
+          adb shell input keyevent KEYCODE_HOME
+          sleep 5
+          inspect_app() {
+            adb shell dumpsys package cn.wyl.ops | grep -E 'versionName=|versionCode=|firstInstallTime=|lastUpdateTime='
+            adb shell am start -W -a android.settings.APPLICATION_DETAILS_SETTINGS -d package:cn.wyl.ops
+            sleep 3
+            adb exec-out screencap -p > "shots/$1-settings.png"
+            adb shell input keyevent KEYCODE_HOME
+            sleep 2
+            adb shell input swipe 540 2100 540 270 450
+            sleep 2
+            adb exec-out screencap -p > "shots/$1-drawer.png"
+            adb shell uiautomator dump /sdcard/view.xml
+            adb exec-out cat /sdcard/view.xml > "shots/$1.xml"
+            adb shell input keyevent KEYCODE_HOME
+            sleep 2
+          }
+          adb install original.apk
+          inspect_app before
+          adb install -r updated.apk
+          inspect_app after
+          adb shell input swipe 540 2100 540 270 450
+          sleep 2
+          adb shell input swipe 540 1940 540 350 600
+          sleep 2
+          adb exec-out screencap -p > shots/after-bottom.png
+          adb shell input keyevent KEYCODE_HOME
+          adb shell monkey -p cn.wyl.ops -c android.intent.category.LAUNCHER 1
+          sleep 5
+          adb exec-out screencap -p > shots/open.png
+          adb shell pidof cn.wyl.ops
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: launcher
+          path: shots/
+          retention-days: 1
+
