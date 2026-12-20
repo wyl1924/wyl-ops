@@ -1,141 +1,174 @@
 # WYL Ops
 
-[简体中文](README.md) · **English**
+[简体中文](README.md) · English
 
-**Check Linux over SSH. Open Windows in the next tab.**
+WYL Ops is a server management app with a Chinese interface. It supports SSH terminals, SFTP file transfers and Windows Remote Desktop (RDP).
 
-WYL Ops is a Chinese-language operations client. Group hosts by project and environment, follow live metrics beside your shell, and open file transfers, service diagnostics or deployments in the same window.
+You can group servers by project and environment. When you connect to a Linux server over SSH, the panel beside the terminal shows the server’s load, memory usage, disk space and network traffic.
 
-![SSH terminal between the host tree and the live metrics panel](screenshots/terminal.png)
+![The server list on the left, SSH terminal in the middle and host metrics on the right](screenshots/terminal.png)
 
-> This repository is a product tour with 25 screenshots from the macOS client. Some views are cropped or redacted to protect host, account and file details. The repository does not include source code or installers.
+This repository contains documentation and 25 screenshots from the macOS app. Host addresses, account names and some file paths have been hidden. Source code and installers are not available here.
 
 ## Features
 
-| Area | Capabilities |
+| Area | What you can do |
 | --- | --- |
-| Connections | Projects, environment groups, search, favorites, recent hosts, saved workspaces, bulk JSON import, redacted export and XTerminal clipboard import |
-| SSH terminal | Tabs, horizontal and vertical splits, focus mode, confirmation before sending input to multiple hosts, keepalives and reconnects |
-| Commands and playback | 31 built-in command notes, parameterized commands, completion, history, macros, semantic highlighting, manual recording, read-only playback, `.cast` and RTF export |
-| File transfers | SFTP, SCP, two or four panes, drag and drop, concurrent queues, resumable SFTP, host-to-host transfers via the client and SHA-256 checks |
-| Remote editing | Multiple encodings, syntax highlighting, conflict detection on save, line-by-line diffs, text and media previews |
-| Monitoring | CPU, load averages, memory, filesystem capacity, disk I/O, per-interface traffic, sustained thresholds, muting and recovery notifications |
-| Service diagnostics | Read-only inspection of systemd status, exit details, logs, processes, listening ports and free space |
-| Network diagnostics | Local and remote ping, TCP, DNS, traceroute, MTR, HTTP timing, TLS certificates, time- and size-limited captures and PCAP downloads |
-| Tunnels and jump hosts | Local and remote SSH forwarding, dynamic SOCKS5, ProxyJump chains and a browser for local tunnels |
-| Remote desktops | Embedded Windows RDP, VNC, SSH gateways, direct Chinese input for RDP, clipboard and file transfer |
-| Devices and mounts | Telnet, serial consoles and macOS SSHFS mounts. Availability depends on the operating system, hardware and installed tools |
-| Offline installation | DEB and RPM packages, target detection, dependency checks, verification, change confirmation and temporary file cleanup |
-| Deployments | Per-environment settings, package verification, per-host preflight checks, production confirmation, rolling updates, health checks, release history and package rollback |
-| Credentials and preferences | Host fingerprint verification, optional encrypted local credential storage, shortcut conflict checks, light and dark themes and five terminal palettes |
+| Connections | Group hosts by project and environment, search recent and favorite hosts, save workspaces and import or export connections in bulk. |
+| SSH terminal | Open tabs, split panes vertically or horizontally, use focus mode and set up keepalives and reconnection attempts. Running a command on multiple hosts requires confirmation. |
+| Commands and recording | Search 31 built-in command notes, define commands with parameters, use completion, history and macros, and record or replay terminal output. |
+| File transfers | Use SFTP or SCP in two or four panes. Drag files, set the number of concurrent transfers, resume SFTP transfers, copy between servers via the client and verify SHA-256 checksums. |
+| Remote editing | Preview files, choose a text encoding, highlight syntax and compare changes line by line. The editor checks for remote changes before saving. |
+| Monitoring and alerts | Track CPU, load, memory, filesystem usage, disk I/O and traffic by interface. Set alert thresholds, durations and recovery conditions. |
+| Service diagnostics | Inspect systemd unit status, exit details, logs, processes, listening ports and free disk space. |
+| Network diagnostics | Run ping, TCP port tests, DNS queries and traceroute. Inspect HTTP timings and TLS certificates. Run MTR and packet captures on a connected Linux host and download PCAP files. |
+| SSH tunnels | Set up local and remote forwarding, a SOCKS5 proxy or a ProxyJump chain. Open web pages through a local tunnel. |
+| Remote desktops | Connect over RDP or VNC, directly or through an SSH gateway. RDP supports Chinese input, clipboard sharing and file transfers. |
+| Other connections and mounts | Use Telnet, serial consoles and SSHFS mounts on macOS, subject to hardware, platform and local tool requirements. |
+| Offline installation | Identify the target system, verify DEB or RPM packages, check dependencies and confirm installation. The client cleans up temporary files afterward. |
+| Deployments | Configure environments, verify packages, check each host, confirm production releases, roll out updates, review health checks and roll back application packages. |
+| Credentials and preferences | Verify host fingerprints, optionally store credentials locally with encryption, choose light or dark mode, select a terminal palette and check for shortcut conflicts. |
 
-## Windows in a tab
+## Windows Remote Desktop
 
-This is a connected RDP session. The toolbar switches between fit-to-window and original resolution, sends `Ctrl+Alt+Del`, opens Task Manager and supports direct Chinese text input.
+Each RDP session opens in its own tab. The toolbar lets you fit the desktop to the window, switch to 1:1 scaling, send `Ctrl+Alt+Del` or open Task Manager.
 
-![Connected Windows desktop with Chinese input, clipboard and file transfer controls](screenshots/rdp.png)
+![Windows desktop and RDP toolbar](screenshots/rdp.png)
 
-## From disk usage to an alert rule
+Use the Chinese input button to type with your local input method and send text to the cursor on Windows. File transfers require the option to be enabled in the connection settings and clipboard redirection to be allowed on the remote system.
 
-The terminal sidebar shows the root filesystem at **90%**. The full dashboard shows **5.99 GiB** free. Check the timestamp at the bottom right to see how recent the sample is.
+## Host monitoring and alerts
 
-![CPU, memory, network throughput and free space on the root filesystem](screenshots/monitor.png)
+The root filesystem in this screenshot is **90%** full with **5.99 GiB** free. The timestamp in the lower right shows when the client last collected a sample.
 
-<details>
-<summary><strong>View CPU, memory and alert rules</strong></summary>
+![CPU, memory, network throughput and root filesystem usage](screenshots/monitor.png)
 
-![Current CPU usage and 1-, 5- and 15-minute load averages](screenshots/cpu.png)
+### CPU and memory
 
-![Total, used and estimated available memory](screenshots/memory.png)
+The CPU panel shows current utilization alongside the 1-, 5- and 15-minute load averages. The graph below tracks utilization over time.
 
-The rule shown below triggers after 10 seconds at or above 85% usage and clears when usage falls to 80%.
+![CPU utilization and load averages](screenshots/cpu.png)
 
-![Trigger and recovery thresholds for CPU, memory and disk usage](screenshots/alerts.png)
+The memory panel lists total physical memory, memory in use and estimated available memory.
 
-</details>
+![Memory usage over time](screenshots/memory.png)
 
-## Read-only service checks and network diagnostics
+### Alert rules
 
-Choose a systemd unit and a log line count to inspect status, processes, ports and recent logs. The check leaves configuration and service state unchanged.
+The disk rule below fires when root filesystem usage stays at or above 85% for 10 seconds. It clears at 80%. You can mute or disable individual rules.
 
-![Service inspection form set to 50 log lines](screenshots/service.png)
+![Alert and recovery thresholds for CPU, memory and disk usage](screenshots/alerts.png)
 
-<details>
-<summary><strong>View ping, DNS, HTTP, TLS and SSH tunnels</strong></summary>
+## Service diagnostics
 
-If your laptop reaches a service but the server cannot, check the test source in the upper right and compare resolution and connectivity from both ends. The screenshots show the setup forms.
+Select a host, enter the systemd unit name and choose how many recent log lines to read. The form below requests 50 lines. The check reads service information without changing configuration or restarting the service.
 
-![Ping source, destination, count, interval and timeout](screenshots/ping.png)
+![Service name and log line count](screenshots/service.png)
 
-![DNS record type and resolver selection](screenshots/dns.png)
+## Network diagnostics and SSH tunnels
 
-![HTTP method and timing breakdown for DNS, TCP, TLS and first byte](screenshots/http.png)
+### Ping and DNS
 
-![TLS host, port and certificate check](screenshots/tls.png)
+If a site loads on your computer but the server cannot reach it, use the selector in the upper right to run the same test from each machine.
 
-![SSH tunnel manager and jump host configuration](screenshots/tunnels.png)
+![Ping destination, count, interval and timeout](screenshots/ping.png)
 
-</details>
+Compare the IP addresses the two machines resolve for the same hostname. You can specify both the DNS record type and the resolver.
 
-## File transfers and deployments
+![DNS record type and resolver](screenshots/dns.png)
 
-Switch between SFTP and SCP, or change the two-pane browser to a four-pane grid. The screenshot shows both toolbars with directory contents cropped out.
+### HTTP timing and TLS certificates
 
-![Local and remote toolbars, upload button and layout controls](screenshots/files.png)
+The HTTP test reports DNS lookup time, TCP connection time, TLS handshake time, time to first byte and total request time.
 
-Deployment targets stay selected when you switch SSH tabs to read logs. In this development environment the host is connected but unchecked. Neither preflight checks nor deployment have started.
+![HTTP request URL and method](screenshots/http.png)
 
-![Five stages from deployment setup to result verification](screenshots/deploy.png)
+The certificate check reports whether the hostname matches, who issued the certificate, how many days remain before expiry and the SHA-256 fingerprint.
 
-Changing the package, targets or environment settings requires fresh checks. Production deployments require confirmation. Hosts update one at a time. A failed health check stops the rollout before the next host. Manual rollback restores a verified application package and restarts its service. Database migrations and system software changes remain in place.
+![TLS hostname and port](screenshots/tls.png)
 
-<details>
-<summary><strong>View project details, offline installation and file conflict settings</strong></summary>
+### SSH tunnels
 
-![Environments, linked hosts, latest package and release count](screenshots/project.png)
+The tunnel manager lists active forwards, port conflicts and jump hosts. New tunnels listen on the loopback address by default.
 
-![Five steps for offline DEB or RPM installation](screenshots/offline.png)
+![SSH tunnels and ProxyJump settings](screenshots/tunnels.png)
 
-![File conflict policy and monitoring interval](screenshots/transfers.png)
+## File transfers
 
-</details>
+Local files appear on the left and remote files on the right. Select the 2×2 grid to browse four directories at once. You can resume interrupted SFTP transfers from the queue.
 
-## Commands, sessions and preferences
+![SFTP and SCP file browser controls](screenshots/files.png)
 
-Search the command library, insert a command into the terminal and edit its arguments. The command runs when you press Enter.
+The monitoring and transfer preferences control the sampling interval and how SFTP handles files with the same name. The client shown here asks before overwriting a file.
 
-![Command notes grouped by system, processes, storage, networking, logs and containers](screenshots/commands.png)
+![Sampling interval and SFTP file conflict settings](screenshots/transfers.png)
 
-<details>
-<summary><strong>View tools, session import and terminal playback</strong></summary>
+## Application deployments and rollback
 
-![Tools for networking, maintenance, terminal workflows and remote desktops](screenshots/tools.png)
+The project overview lists environments, linked hosts, the latest package and the number of releases.
 
-The import wizard validates entries and checks for duplicates. The JSON shown is the app’s built-in format hint. Recording starts manually. Playback sends no commands to the server.
+![Project overview](screenshots/project.png)
 
-![Bulk session import, validation and redacted export](screenshots/import.png)
+Only hosts you select on the deployment page receive the update. Switching to an SSH tab to read logs leaves that selection intact.
 
-![Local recordings and read-only player](screenshots/playback.png)
+![A connected host in the development environment with its deployment checkbox still clear](screenshots/deploy.png)
 
-</details>
+1. Choose the environment, package and hosts. Run the preflight checks again if any of these change.
+2. Confirm production releases before proceeding. The client updates one host at a time. If a health check fails, the remaining hosts keep their current version.
+3. To roll back, select the release and verify its backup. You can then restore the application package and restart the service. Database migrations and system package changes need separate handling.
 
-<details>
-<summary><strong>View reconnect settings, themes, palettes and shortcuts</strong></summary>
+### Offline package installation
 
-Reconnecting never replays the last command. You can customize the terminal font, color palette and keyboard shortcuts independently.
+For a server without internet access, upload DEB or RPM packages from your computer. The client checks the target system and dependencies, then waits for confirmation before installing.
 
-![Connection timeout, keepalive interval and reconnect limit](screenshots/heartbeat.png)
+![Offline installation steps from system detection to cleanup](screenshots/offline.png)
 
-![Dark, light, system and contrast settings](screenshots/theme.png)
+## Command library and terminal recordings
 
-![Font, scrollback and five terminal color palettes](screenshots/colors.png)
+The library groups commands by system, processes, storage, networking, logs and containers. To check disk space, for example, search for `df` and insert the command into the terminal. Edit the arguments as needed and press Enter to run it.
 
-![Keyboard shortcuts for split panes, the host tree and the metrics panel](screenshots/shortcuts.png)
+![Built-in commands, favorites and insert buttons](screenshots/commands.png)
 
-</details>
+Recording is off by default. Once you start a recording, you can replay it locally or export it as asciinema v2 (`.cast`) or RTF. Playback sends no commands to the server.
 
-## Platforms and feedback
+![Local recording list and playback panel](screenshots/playback.png)
 
-This tour shows the macOS desktop client. Work is also underway for Windows, Android, iOS and HarmonyOS NEXT. Feature coverage and testing vary by platform.
+## Importing and exporting connections
 
-Share your on-call workflow in [GitHub Issues](https://github.com/wyl1924/wyl-ops/issues). Please remove host addresses, credentials and business data from any screenshots you share.
+Open the connection import tool to load a JSON file or paste connection details copied from XTerminal.
+
+![Tools for network checks, server maintenance, connections and remote desktops](screenshots/tools.png)
+
+The importer checks for duplicates by protocol, host, port and username. Exports include host addresses and usernames but omit passwords, private key material, passphrases and command history.
+
+![Connection import, duplicate checks and export settings](screenshots/import.png)
+
+## Preferences
+
+### SSH keepalives and reconnection
+
+Set the retry limit to `0` to reconnect manually. Reconnecting does not rerun commands from the previous session.
+
+![Timeout, keepalive interval and retry limit](screenshots/heartbeat.png)
+
+### Appearance and terminal colors
+
+Choose a light or dark theme, or follow the system setting.
+
+![Theme and contrast options](screenshots/theme.png)
+
+The terminal has separate settings for font size, cursor shape, scrollback and colors. Each of the five palettes previews how log entries will look.
+
+![Terminal settings and five color previews](screenshots/colors.png)
+
+### Keyboard shortcuts
+
+On macOS, `⌘B` toggles the host list and `⌘I` toggles the metrics panel by default. When you edit a shortcut, the app checks for duplicate bindings and conflicts with terminal control keys.
+
+![Shortcuts for search, split panes, the host list and metrics](screenshots/shortcuts.png)
+
+## Platforms and bug reports
+
+This guide covers macOS. The Windows, Android, iOS and HarmonyOS NEXT versions are at different stages of development and testing.
+
+When [reporting a bug](https://github.com/wyl1924/wyl-ops/issues), include the OS version, steps to reproduce the problem and what happened. Please remove host addresses, account names, credentials and business data from screenshots.
