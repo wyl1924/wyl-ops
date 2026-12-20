@@ -49,3 +49,11 @@ harmonyos/**/signingConfigs/
 *.hap
 *.ipa
 *.log
+
+# Local handover documents, internal notes and unpublished design exports
+/docs/
+/design-src/gallery-check.png
+/design-src/phone-check.png
+/design-src/manifest.json
+/design-src/validation.json
+/design-src/接口.md
