@@ -4,6 +4,11 @@ options:
   deploymentTarget:
     iOS: "16.0"
   xcodeVersion: "16.0"
+settings:
+  base:
+    ALWAYS_SEARCH_USER_PATHS: NO
+    CLANG_ENABLE_MODULES: YES
+    CLANG_ENABLE_OBJC_ARC: YES
 packages:
   WylOpsCore:
     path: WylOpsCore
@@ -27,6 +32,7 @@ targets:
       - path: WylOpsApp/Resources/Assets.xcassets
       - path: WylOpsApp/Resources/web
         type: folder
+        buildPhase: resources
     info:
       path: WylOpsApp/Info.plist
       properties:
@@ -47,7 +53,14 @@ targets:
           - UIInterfaceOrientationLandscapeRight
     settings:
       base:
+        SDKROOT: iphoneos
+        SUPPORTED_PLATFORMS: "iphoneos iphonesimulator"
+        PRODUCT_NAME: WylOps
         PRODUCT_BUNDLE_IDENTIFIER: cn.wyl.ops
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: WylOpsApp/Info.plist
+        LD_RUNPATH_SEARCH_PATHS: ["$(inherited)", "@executable_path/Frameworks"]
+        SKIP_INSTALL: NO
         MARKETING_VERSION: "0.1.0"
         CURRENT_PROJECT_VERSION: "1"
         SWIFT_VERSION: "5.0"
