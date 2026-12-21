@@ -240,7 +240,7 @@ export function GlobalSearchModal({
   )
 
   const allToolEntries: Array<{ key: ToolNavTarget; name: string; desc: string }> = [
-    { key: 'project', name: '项目部署', desc: 'F12–F15 项目、软件包、滚动升级与回滚' },
+    { key: 'project', name: '项目部署与环境部署', desc: 'F12–F15 项目、环境部署（OpenJDK/Nginx/Redis/MySQL/TongRDS/人大金仓/达梦/虚谷）、滚动升级与回滚' },
     { key: 'files', name: 'SFTP / SCP 文件管理', desc: 'F02 / R08–R14 双窗格、断点续传队列、编辑与预览' },
     { key: 'monitor', name: '设备监控看板', desc: 'F05 / R18–R20 实时指标、磁盘 I/O、网卡细分与告警' },
     { key: 'diagnostics', name: '网络诊断', desc: 'F11 Ping、TCP、DNS、Traceroute、MTR、HTTP、TLS' },

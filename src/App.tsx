@@ -48,6 +48,7 @@ import type {
   AppTask,
   CustomCommand,
   DiagHistoryEntry,
+  EnvDeployRecord,
   HostGroup,
   HostProfile,
   HostTrustRequest,
@@ -1760,6 +1761,7 @@ export function App() {
                         tunnels={store.tunnels}
                         tunnelRuntimes={tunnelRuntimes}
                         reconnectNonce={rdpReconnectNonces[sessTab.tabId] || 0}
+                        autoReconnectMaxRetries={store.preferences.autoReconnectMaxRetries}
                         consumePendingSecret={consumeRdpPendingSecret}
                         onUpdateTab={updateSessionTab}
                         onRequestAuth={p => setConnectModal({ mode: 'auth', profile: p })}
@@ -1926,6 +1928,7 @@ export function App() {
               projects={store.projects}
               packages={store.packages}
               releases={store.releases}
+              envDeployRecords={store.envDeployRecords}
               profiles={store.profiles}
               sessionTabs={tabs}
               deployState={deployState}
@@ -1962,6 +1965,15 @@ export function App() {
                 setStore(prev => ({
                   ...prev,
                   releases: prev.releases.map(r => (r.id === recId ? updater(r) : r)),
+                }))
+              }
+              onCreateEnvDeployRecord={(rec: EnvDeployRecord) =>
+                setStore(prev => ({ ...prev, envDeployRecords: [rec, ...prev.envDeployRecords] }))
+              }
+              onUpdateEnvDeployRecord={(recId, updater) =>
+                setStore(prev => ({
+                  ...prev,
+                  envDeployRecords: prev.envDeployRecords.map(r => (r.id === recId ? updater(r) : r)),
                 }))
               }
               nextReleaseSeq={() => {

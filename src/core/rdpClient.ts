@@ -233,15 +233,46 @@ export function parseResolutionPreset(
   return clampRdpDimension(1440, 900)
 }
 
-/**
- * Format IronRDP / RDCleanPath errors into clear Chinese diagnosis and next-step advice (R26 / L10).
- */
-export function formatIronRdpError(err: unknown): {
+export interface RdpDiagnostic {
   stage: 'auth' | 'fingerprint' | 'connect' | 'runtime'
   summary: string
   detail: string
   advice: string
-} {
+  retryable?: boolean
+}
+
+// A new connection that immediately drops still belongs to the same outage.
+export function nextRdpRetry(diag: RdpDiagnostic, connectedMs: number | null, attempt: number, limit: number) {
+  if (!diag.retryable || (connectedMs === null && attempt === 0)) return null
+  const next = connectedMs !== null && connectedMs >= 30_000 ? 1 : attempt + 1
+  if (next > limit) return null
+  return { attempt: next, seconds: Math.min(30, 2 ** next) }
+}
+
+function keyUsageFailure(detail: string): RdpDiagnostic {
+  const advice = /TLS_RSA_WITH_/i.test(detail)
+    ? '所选套件需要密钥加密（Key Encipherment），这张证书不允许该用途。请管理员检查服务器是否支持 ECDHE，以及 RDP-Tcp 证书是否允许数字签名。'
+    : /TLS_ECDHE_|TLS_AES_|TLS_CHACHA20_/i.test(detail)
+      ? '本次握手需要数字签名（Digital Signature），这张证书不允许该用途。请管理员为 RDP-Tcp 绑定允许数字签名和服务器身份验证的证书，再核对新指纹。'
+      : '请管理员检查 RDP-Tcp 证书的密钥用途（Key Usage）是否与 TLS 套件匹配，尤其是数字签名和密钥加密。'
+  return {
+    stage: 'fingerprint',
+    summary: '远程桌面证书的密钥用途不匹配',
+    detail,
+    advice: advice + '无需修改密码或关闭 NLA。',
+  }
+}
+
+function isRdpTransportError(message: string) {
+  // IronRDP reports clean WebSocket EOF as a short read. Decoder errors can also
+  // contain "not enough bytes", so only match it in the frame reader.
+  return /read (?:frame|RDCleanPath request): not enough bytes|WebSocket (?:closed|connection failed)/i.test(message)
+    || /unexpected (?:EOF|end of file)|connection (?:reset|aborted|timed out)|broken pipe|网络连接中断/i.test(message)
+    || /ECONNRESET|ECONNABORTED|EPIPE|ENETUNREACH|EHOSTUNREACH|ETIMEDOUT|EAI_AGAIN/i.test(message)
+}
+
+/** Format IronRDP / RDCleanPath errors and mark only transient transport failures for retry. */
+export function formatIronRdpError(err: unknown): RdpDiagnostic {
   if (err && typeof err === 'object' && typeof (err as IronError).kind === 'function') {
     const iron = err as IronError
     const kind = iron.kind()
@@ -273,6 +304,8 @@ export function formatIronRdpError(err: unknown): {
       }
     }
     if (kind === IronErrorKind.RDCleanPath) {
+      // The desktop proxy reserves this implementation-specific code for Key Usage.
+      if (details?.errorCode === 0x4001) return keyUsageFailure(trace || 'KEY_USAGE_BIT_INCORRECT')
       if (details?.tlsAlertCode === 42) {
         return {
           stage: 'fingerprint',
@@ -281,20 +314,12 @@ export function formatIronRdpError(err: unknown): {
           advice: '目标服务器 TLS 证书在核验后发生变化，请重新核对服务器指纹以排除中间人风险。',
         }
       }
-      if (details?.wsaErrorCode === 10061) {
+      if (details?.tlsAlertCode || details?.errorCode === 2) {
         return {
           stage: 'connect',
-          summary: '目标 RDP 端口连接被拒绝（ECONNREFUSED）',
+          summary: 'RDP 安全握手失败',
           detail: trace,
-          advice: '请检查目标 Windows 是否开启「系统 → 远程桌面」，以及目标端口（默认 3389）或 SSH 跳板隧道是否正常监听。',
-        }
-      }
-      if (details?.wsaErrorCode === 10060) {
-        return {
-          stage: 'connect',
-          summary: '连接目标 RDP 服务器超时（ETIMEDOUT）',
-          detail: trace,
-          advice: '请检查目标 IP、Windows 防火墙入站规则（TCP 3389），若目标位于内网请配置「经 SSH 跳板机连接」。',
+          advice: '请检查远程桌面监听器绑定的证书、TLS 协议和服务器安全策略。',
         }
       }
       if (details?.httpStatusCode === 403) {
@@ -305,8 +330,29 @@ export function formatIronRdpError(err: unknown): {
           advice: '请点击「重新连接」重新签发一次性代理凭据。',
         }
       }
+      if (details?.wsaErrorCode === 10061) {
+        return {
+          stage: 'connect',
+          retryable: true,
+          summary: '目标 RDP 端口连接被拒绝（ECONNREFUSED）',
+          detail: trace,
+          advice: '请检查目标 Windows 是否开启「系统 → 远程桌面」，以及目标端口（默认 3389）或 SSH 跳板隧道是否正常监听。',
+        }
+      }
+      if (details?.wsaErrorCode === 10060) {
+        return {
+          stage: 'connect',
+          retryable: true,
+          summary: '连接目标 RDP 服务器超时（ETIMEDOUT）',
+          detail: trace,
+          advice: '请检查目标 IP、Windows 防火墙入站规则（TCP 3389），若目标位于内网请配置「经 SSH 跳板机连接」。',
+        }
+      }
       return {
         stage: 'connect',
+        retryable: details?.wsaErrorCode != null
+          ? [10050, 10051, 10052, 10053, 10054, 10064, 10065, 11002].includes(details.wsaErrorCode)
+          : details?.errorCode === 1 && details.httpStatusCode === 502,
         summary: 'RDP 代理握手失败（无法连通目标服务器）',
         detail: trace,
         advice: '请检查目标主机连通性、端口 3389、SSH 网关状态及 TLS 配置。',
@@ -315,6 +361,7 @@ export function formatIronRdpError(err: unknown): {
     if (kind === IronErrorKind.ProxyConnect) {
       return {
         stage: 'connect',
+        retryable: true,
         summary: '无法连接到本机回环 RDP 代理服务',
         detail: trace,
         advice: '请检查客户端运行环境（桌面端或 Android 客户端）是否正常运行并重试。',
@@ -322,6 +369,7 @@ export function formatIronRdpError(err: unknown): {
     }
     return {
       stage: 'runtime',
+      retryable: isRdpTransportError(trace),
       summary: 'RDP 会话异常中止',
       detail: trace || '未知 IronRDP 错误',
       advice: '可能是网络抖动、远端用户注销或被其他远程会话抢占，可点击重新连接恢复。',
@@ -329,6 +377,7 @@ export function formatIronRdpError(err: unknown): {
   }
 
   const msg = err instanceof Error ? err.message : String(err || '未知错误')
+  if (/KEY_USAGE_BIT_INCORRECT/i.test(msg)) return keyUsageFailure(msg)
   const isAuth = /密码|认证|Logon|AccessDenied|WrongPassword/i.test(msg)
   const isFp = /指纹|证书/i.test(msg) && !/TLS 握手失败/i.test(msg)
   const isTlsProto = /UNSUPPORTED_PROTOCOL|WRONG_VERSION_NUMBER|TLSV1|SSL routines|TLS 握手失败/i.test(msg)
@@ -340,12 +389,13 @@ export function formatIronRdpError(err: unknown): {
       stage: 'connect',
       summary: 'RDP TLS 安全握手失败',
       detail: msg,
-      advice: '目标 Windows 的 TLS 版本或加密套件协商失败（常见于旧版 Windows 7 / Server 2008 R2 / 2012 或非标准 RDP 加密设置）。可尝试切换主机配置中的「启用 CredSSP / NLA」或检查目标远程桌面安全层设置。',
+      advice: '请检查远程桌面监听器绑定的证书，以及服务器与客户端是否支持相同的 TLS 版本和加密套件。',
     }
   }
   if (isRefused) {
     return {
       stage: 'connect',
+      retryable: true,
       summary: '目标 RDP 端口连接被拒绝',
       detail: msg,
       advice: '请确认目标 Windows 已开启「系统 → 远程桌面」，且 3389 端口（或自定义端口 / SSH 隧道）处于监听状态。',
@@ -354,6 +404,7 @@ export function formatIronRdpError(err: unknown): {
   if (isTimeout) {
     return {
       stage: 'connect',
+      retryable: !isAuth && !isFp,
       summary: '连接目标 RDP 服务器超时',
       detail: msg,
       advice: '请检查目标 IP、防火墙入站规则（TCP 3389）以及网络可达性；若目标在内网请配置「经 SSH 跳板主机自动转发」。',
@@ -362,6 +413,7 @@ export function formatIronRdpError(err: unknown): {
   const cleanSummary = msg.length > 72 ? `${msg.slice(0, 72)}…` : msg
   return {
     stage: isFp ? 'fingerprint' : isAuth ? 'auth' : 'connect',
+    retryable: !isFp && !isAuth && isRdpTransportError(msg),
     summary: cleanSummary,
     detail: msg,
     advice: isAuth

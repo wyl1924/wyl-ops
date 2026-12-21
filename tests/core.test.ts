@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { OutputBatcher } from '../src/core/batcher.ts'
+import { formatIronRdpError, IronErrorKind, nextRdpRetry } from '../src/core/rdpClient.ts'
 import {
   buildCaptureFilterExpr,
   parseCapturePreflight,
@@ -21,6 +22,54 @@ import {
   redactLogText,
 } from '../src/core/store.ts'
 import type { AppPackage, EnvironmentConfig } from '../src/core/types.ts'
+
+function rdpProxyFailure(details: Record<string, number>) {
+  return formatIronRdpError({
+    kind: () => IronErrorKind.RDCleanPath,
+    rdcleanpathDetails: () => ({ errorCode: 1, httpStatusCode: 502, ...details }),
+  })
+}
+
+test('RDP reports certificate Key Usage separately from password or protocol errors', () => {
+  const raw = 'RDP TLS 握手失败：error:1000012e:SSL routines:OPENSSL_internal:KEY_USAGE_BIT_INCORRECT'
+  for (const diag of [formatIronRdpError(new Error(raw)), rdpProxyFailure({ errorCode: 0x4001, tlsAlertCode: 40 })]) {
+    assert.equal(diag.stage, 'fingerprint')
+    assert.match(diag.summary, /密钥用途/)
+    assert.doesNotMatch(diag.advice, /Windows 7|切换/)
+    assert.equal(nextRdpRetry(diag, null, 1, 3), null)
+  }
+  assert.match(formatIronRdpError(raw + ' TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256').advice, /Digital Signature/)
+  assert.match(formatIronRdpError(raw + ' TLS_RSA_WITH_AES_128_GCM_SHA256').advice, /Key Encipherment/)
+  assert.equal(rdpProxyFailure({ tlsAlertCode: 42 }).stage, 'fingerprint')
+})
+
+test('RDP retries only known transport failures after login, with a bounded backoff across flapping sessions', () => {
+  const dropped = formatIronRdpError({ kind: () => IronErrorKind.General, backtrace: () => 'read frame: not enough bytes' })
+  const timeout = rdpProxyFailure({ wsaErrorCode: 10060 })
+  assert.equal(nextRdpRetry(timeout, null, 0, 3), null, 'no retry on initial connect')
+  assert.equal(nextRdpRetry(dropped, 2500, 0, 0), null, 'manual-only setting')
+  assert.deepEqual(nextRdpRetry(dropped, 2500, 0, 3), { attempt: 1, seconds: 2 })
+  assert.deepEqual(nextRdpRetry(timeout, null, 1, 3), { attempt: 2, seconds: 4 })
+  assert.deepEqual(nextRdpRetry(dropped, 200, 2, 3), { attempt: 3, seconds: 8 })
+  assert.equal(nextRdpRetry(timeout, null, 3, 3), null)
+  assert.deepEqual(nextRdpRetry(dropped, 30_000, 3, 3), { attempt: 1, seconds: 2 })
+  assert.deepEqual(nextRdpRetry(timeout, null, 4, 5), { attempt: 5, seconds: 30 })
+
+  for (const diag of [
+    formatIronRdpError('read frame: WebSocket Closed: code: 1006'),
+    formatIronRdpError('read RDCleanPath request: not enough bytes'),
+    rdpProxyFailure({ wsaErrorCode: 10054 }), rdpProxyFailure({ wsaErrorCode: 10065 }),
+    rdpProxyFailure({}), // Android upstream I/O failure
+  ]) assert.equal(nextRdpRetry(diag, null, 1, 3)?.attempt, 2)
+
+  for (const diag of [
+    formatIronRdpError('decode PDU: not enough bytes'),
+    formatIronRdpError({ kind: () => IronErrorKind.WrongPassword, backtrace: () => 'WebSocket Closed' }),
+    formatIronRdpError({ kind: () => IronErrorKind.AccessDenied }),
+    rdpProxyFailure({ tlsAlertCode: 40 }), rdpProxyFailure({ tlsAlertCode: 42 }),
+    rdpProxyFailure({ httpStatusCode: 403 }), rdpProxyFailure({ errorCode: 2 }),
+  ]) assert.equal(nextRdpRetry(diag, null, 1, 3), null)
+})
 
 test('F13: blocks same-version different-content silent replacement', () => {
   const existing: AppPackage[] = [
@@ -533,4 +582,221 @@ test('iOS WKWebView and HarmonyOS ArkWeb bridge JSON-RPC invoke & event dispatch
     ;(globalThis as { window?: unknown }).window = origWindow
     ;(bridge as unknown as { initialized: boolean }).initialized = false
   }
+})
+
+test('Env Deploy: catalog, inventory/preflight/verify parsers, bash -n syntax across all 11 components, validation & secret redaction', async () => {
+  const { execFileSync } = await import('node:child_process')
+  const {
+    buildComponentInstallScript,
+    buildEnvCleanupCommand,
+    buildEnvComponentVerifyCommand,
+    buildEnvDeployPreflightCommand,
+    createDefaultEnvComponent,
+    ENV_COMPONENT_CATALOG,
+    ENV_STACK_PRESETS,
+    parseEnvComponentVerify,
+    parseEnvDeployPreflight,
+    parseHostEnvInventory,
+    sanitizeEnvDeployLog,
+    wrapInstallScriptForExec,
+  } = await import('../src/core/envDeploy.ts')
+  const { normalizeStore } = await import('../src/core/store.ts')
+
+  // 1. Catalog coverage: OSS + Xinchuang + Custom
+  const kinds = new Set(ENV_COMPONENT_CATALOG.map(c => c.kind))
+  for (const required of ['openjdk', 'nginx', 'redis', 'mysql', 'postgresql', 'tongrds', 'kingbase', 'dameng', 'xugu', 'tongweb', 'custom'] as const) {
+    assert.ok(kinds.has(required), `Catalog missing ${required}`)
+  }
+  for (const xc of ['tongrds', 'kingbase', 'dameng', 'xugu', 'tongweb'] as const) {
+    const tpl = ENV_COMPONENT_CATALOG.find(c => c.kind === xc)!
+    assert.equal(tpl.xinchuang, true)
+    assert.equal(tpl.supportsLicense, true)
+    assert.equal(tpl.supportedSources.includes('online_repo'), false, `${xc} must not offer public online_repo`)
+  }
+  assert.ok(ENV_STACK_PRESETS.every(p => p.kinds.every(k => kinds.has(k))))
+
+  // 2. Host inventory parser (Kylin V10 aarch64 fixture)
+  const inv = parseHostEnvInventory(
+    [
+      'WYL_ENV_INV_BEGIN',
+      'OS=Kylin Linux Advanced Server V10 (Lance)',
+      'ID=kylin',
+      'ARCH=aarch64',
+      'KERNEL=4.19.90-52.22.v2207.ky10.aarch64',
+      'MGR=dnf',
+      'PRIV=1',
+      'PRIV_DETAIL=root 直接执行',
+      'PORTS=22,80,5236,6379',
+      'COMP=openjdk|1|openjdk version "17.0.10"|n/a',
+      'COMP=nginx|1|nginx version: nginx/1.24.0|active',
+      'COMP=redis|0||',
+      'COMP=mysql|0||',
+      'COMP=postgresql|0||',
+      'COMP=tongrds|1|已检测到 TongRDS 目录/进程|active',
+      'COMP=kingbase|0||',
+      'COMP=dameng|1|/opt/dmdbms/bin/dmserver|active',
+      'COMP=xugu|0||',
+      'COMP=tongweb|0||',
+      'WYL_ENV_INV_END',
+    ].join('\n'),
+    { hostId: 'h-ky10', hostName: 'kylin-01', hostAddr: '192.0.2.76' },
+  )
+  assert.equal(inv.arch, 'aarch64')
+  assert.equal(inv.pkgManager, 'dnf')
+  assert.equal(inv.hasPrivilege, true)
+  assert.equal(inv.items.find(i => i.kind === 'dameng')?.installed, true)
+  assert.deepEqual(inv.items.find(i => i.kind === 'dameng')?.listeningPorts, [5236])
+  assert.equal(inv.items.find(i => i.kind === 'tongrds')?.serviceStatus, 'active')
+  assert.equal(inv.items.find(i => i.kind === 'kingbase')?.installed, false)
+
+  // 3. Preflight command & parser: warnings vs blockers
+  const dm8 = createDefaultEnvComponent('dameng', {
+    id: 'c-dm8',
+    installSource: 'remote_path',
+    remotePackagePath: '/opt/soft/dm8.iso',
+    licenseSource: 'remote',
+    remoteLicensePath: '/opt/soft/dm.key',
+  })
+  const tongrds = createDefaultEnvComponent('tongrds', {
+    id: 'c-rds',
+    installSource: 'offline_package',
+    localPackagePath: '/tmp/TongRDS.tar.gz',
+    localPackageName: 'TongRDS.tar.gz',
+    localPackageSize: 1024 * 1024,
+    localPackageSha256: 'a'.repeat(64),
+  })
+  const preCmd = buildEnvDeployPreflightCommand([dm8, tongrds])
+  assert.ok(preCmd.includes('WYL_ENV_PRE_BEGIN'))
+
+  const preWarnOnly = parseEnvDeployPreflight(
+    [
+      'WYL_ENV_PRE_BEGIN',
+      'OS=openEuler 22.03 LTS',
+      'ARCH=x86_64',
+      'MGR=dnf',
+      'PRIV=1',
+      'PRIV_DETAIL=root 直接执行',
+      'TMP_KB=2048000',
+      'OPT_KB=10485760',
+      'CHK=c-dm8|1|tcp LISTEN 0 128 *:5236|1|0|1|1',
+      'CHK=c-rds|0||0|0|-1|-1',
+      'WYL_ENV_PRE_END',
+    ].join('\n'),
+    { hostId: 'h1', hostName: 'oe-1', hostAddr: '192.0.2.91', sessionTabId: 't1', components: [dm8, tongrds] },
+  )
+  assert.equal(preWarnOnly.passed, true)
+  assert.match(preWarnOnly.checks[0].warning, /端口 5236/)
+  assert.match(preWarnOnly.checks[0].warning, /非空/)
+
+  const preBlocked = parseEnvDeployPreflight(
+    [
+      'WYL_ENV_PRE_BEGIN',
+      'OS=openEuler 22.03 LTS',
+      'ARCH=x86_64',
+      'MGR=dnf',
+      'PRIV=0',
+      'PRIV_DETAIL=需要 root 或免密 sudo 权限',
+      'TMP_KB=2048000',
+      'OPT_KB=10485760',
+      'CHK=c-dm8|0||0|0|0|0',
+      'CHK=c-rds|0||0|0|-1|-1',
+      'WYL_ENV_PRE_END',
+    ].join('\n'),
+    { hostId: 'h1', hostName: 'oe-1', hostAddr: '192.0.2.91', sessionTabId: 't1', components: [dm8, tongrds] },
+  )
+  assert.equal(preBlocked.passed, false)
+  assert.match(preBlocked.checks[0].blockingError, /远端安装包不存在/)
+  assert.match(preBlocked.checks[0].blockingError, /远端授权文件不存在/)
+
+  // 4. Generated scripts pass `bash -n` syntax validation across ALL 11 component kinds & avoid plaintext secret baking
+  const secretValue = "Dm8!Pass'Word$99"
+  for (const tpl of ENV_COMPONENT_CATALOG) {
+    const comp = createDefaultEnvComponent(tpl.kind, {
+      installSource: tpl.defaultSource,
+      localPackagePath: tpl.defaultSource === 'offline_package' ? '/tmp/pkg.tar.gz' : '',
+      localPackageName: tpl.defaultSource === 'offline_package' ? 'pkg.tar.gz' : '',
+      localPackageSha256: tpl.defaultSource === 'offline_package' ? 'b'.repeat(64) : '',
+      remotePackagePath: tpl.defaultSource === 'remote_path' ? '/opt/soft/pkg.iso' : '',
+      licenseSource: tpl.supportsLicense ? 'remote' : 'none',
+      remoteLicensePath: tpl.supportsLicense ? '/opt/soft/license.dat' : '',
+    })
+    const script = buildComponentInstallScript(comp, {
+      stagingDir: '/tmp/wyl-env-test1',
+      uploadedPackageRemotePath: '/tmp/wyl-env-test1/pkg.tar.gz',
+      uploadedLicenseRemotePath: '/tmp/wyl-env-test1/license.dat',
+      expectedPackageSha256: comp.localPackageSha256,
+      runtimeSecret: secretValue,
+    })
+    // Generated script body MUST NEVER bake plaintext password directly
+    assert.ok(!script.includes(secretValue), `${tpl.kind} script must reference $WYL_SECRET instead of literal secret`)
+    // Validate syntax with real bash -n
+    execFileSync('bash', ['-n'], { input: script, stdio: ['pipe', 'pipe', 'pipe'] })
+    const wrapped = wrapInstallScriptForExec(script, secretValue)
+    assert.ok(wrapped.includes('WYL_SECRET='))
+  }
+
+  // Specific assertions for Xinchuang components
+  const dmScript = buildComponentInstallScript(dm8, {
+    stagingDir: '/tmp/wyl-env-dm',
+    uploadedPackageRemotePath: '',
+    uploadedLicenseRemotePath: '',
+    expectedPackageSha256: '',
+  })
+  assert.ok(dmScript.includes('DMInstall.bin') && dmScript.includes('dminit') && dmScript.includes('dm_service_installer.sh'))
+
+  const kb = createDefaultEnvComponent('kingbase', {
+    installSource: 'remote_path',
+    remotePackagePath: '/opt/soft/KingbaseES_V8R6.iso',
+    licenseSource: 'remote',
+    remoteLicensePath: '/opt/soft/license.dat',
+    extraOptions: { dbMode: 'ORACLE', dbUser: 'system', encoding: 'UTF8', caseInsensitive: 'YES' },
+  })
+  const kbScript = buildComponentInstallScript(kb, {
+    stagingDir: '/tmp/wyl-env-kb',
+    uploadedPackageRemotePath: '',
+    uploadedLicenseRemotePath: '',
+    expectedPackageSha256: '',
+  })
+  assert.ok(kbScript.includes('setup.sh') && kbScript.includes('DB_MODE=ORACLE') && kbScript.includes('KB_LICENSE_PATH='))
+
+  const xugu = createDefaultEnvComponent('xugu', {
+    installSource: 'offline_package',
+    localPackagePath: '/tmp/XuguServer.tar.gz',
+    localPackageName: 'XuguServer.tar.gz',
+    localPackageSha256: 'c'.repeat(64),
+  })
+  const xuguScript = buildComponentInstallScript(xugu, {
+    stagingDir: '/tmp/wyl-env-xg',
+    uploadedPackageRemotePath: '/tmp/wyl-env-xg/XuguServer.tar.gz',
+    uploadedLicenseRemotePath: '',
+    expectedPackageSha256: 'c'.repeat(64),
+  })
+  assert.ok(xuguScript.includes('WYL_SHA_MISMATCH') && xuguScript.includes('xugu.ini'))
+
+  // 5. Validation guards against injection & unsafe cleanup paths
+  assert.throws(() => buildEnvCleanupCommand('/opt/dmdbms'))
+  assert.ok(buildEnvCleanupCommand('/tmp/wyl-env-abc123').includes('/tmp/wyl-env-abc123'))
+  assert.throws(() =>
+    buildComponentInstallScript(
+      createDefaultEnvComponent('redis', { extraOptions: { bindAddr: '0.0.0.0; rm -rf /', maxMemory: '1024mb', appendonly: 'yes' } }),
+      { stagingDir: '/tmp/wyl-env-1', uploadedPackageRemotePath: '', uploadedLicenseRemotePath: '', expectedPackageSha256: '' },
+    ),
+  )
+
+  // 6. Verify command & parser
+  const verCmd = buildEnvComponentVerifyCommand(dm8)
+  assert.ok(verCmd.includes('WYL_ENV_VER_BEGIN'))
+  assert.equal(parseEnvComponentVerify('WYL_ENV_VER_BEGIN\nOK=1\nDETAIL=服务 active 运行中，端口 5236 已监听\nWYL_ENV_VER_END', 0, dm8).ok, true)
+  assert.equal(parseEnvComponentVerify('WYL_ENV_VER_BEGIN\nOK=0\nDETAIL=服务状态 inactive，端口 5236 未监听\nWYL_ENV_VER_END', 0, dm8).ok, false)
+
+  // 7. Secret sanitization & store backward compatibility
+  const dirtyLog = `SYSDBA_PWD=SuperSecret99 DB_PASS=KbPass88 requirepass RedisPwd77 custom=${secretValue}`
+  const cleanLog = sanitizeEnvDeployLog(dirtyLog, [secretValue])
+  assert.ok(!cleanLog.includes('SuperSecret99'))
+  assert.ok(!cleanLog.includes('KbPass88'))
+  assert.ok(!cleanLog.includes('RedisPwd77'))
+  assert.ok(!cleanLog.includes(secretValue))
+
+  const normalized = normalizeStore({ version: 1, projects: [] })
+  assert.deepEqual(normalized.envDeployRecords, [])
 })

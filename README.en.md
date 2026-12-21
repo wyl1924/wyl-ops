@@ -14,14 +14,14 @@ Choose the installer for your device. You can use the app without installing Nod
 
 | Device | Installer | Installation |
 | --- | --- | --- |
-| Windows 10 or 11, Intel or AMD x64 | [Windows EXE](https://github.com/wyl1924/wyl-ops/releases/download/v0.1.0/WYL-Ops-0.1.0-windows-x64.exe) | Run the installer and choose an installation folder. SSH requires Windows OpenSSH Client. |
-| Apple silicon Mac, macOS 13 or later | [Apple silicon DMG](https://github.com/wyl1924/wyl-ops/releases/download/v0.1.0/WYL-Ops-0.1.0-mac-arm64.dmg) | Open the disk image and drag WYL Ops into Applications. |
-| Intel Mac, macOS 13 or later | [Intel DMG](https://github.com/wyl1924/wyl-ops/releases/download/v0.1.0/WYL-Ops-0.1.0-mac-x64.dmg) | Open the disk image and drag WYL Ops into Applications. |
-| Android 8.0 or later | [Android APK](https://github.com/wyl1924/wyl-ops/releases/download/v0.1.0/WYL-Ops-0.1.0-android.apk) | Open the APK on your phone. Update Android System WebView if prompted. |
+| Windows 10 or 11, Intel or AMD x64 | [Windows EXE](https://github.com/wyl1924/wyl-ops/releases/download/v0.1.1/WYL-Ops-0.1.1-windows-x64.exe) | Run the installer and choose an installation folder. SSH requires Windows OpenSSH Client. |
+| Apple silicon Mac, macOS 13 or later | [Apple silicon DMG](https://github.com/wyl1924/wyl-ops/releases/download/v0.1.1/WYL-Ops-0.1.1-mac-arm64.dmg) | Open the disk image and drag WYL Ops into Applications. |
+| Intel Mac, macOS 13 or later | [Intel DMG](https://github.com/wyl1924/wyl-ops/releases/download/v0.1.1/WYL-Ops-0.1.1-mac-x64.dmg) | Open the disk image and drag WYL Ops into Applications. |
+| Android 8.0 or later | [Android APK](https://github.com/wyl1924/wyl-ops/releases/download/v0.1.1/WYL-Ops-0.1.1-android.apk) | Open the APK on your phone. Update Android System WebView if prompted. |
 
 To check which Mac you have, open the Apple menu and choose **About This Mac**. Look for the chip or processor name.
 
-[0.1.0 release notes](https://github.com/wyl1924/wyl-ops/releases/tag/v0.1.0) · [SHA-256 checksums](https://github.com/wyl1924/wyl-ops/releases/download/v0.1.0/SHA256SUMS.txt)
+[0.1.1 release notes](https://github.com/wyl1924/wyl-ops/releases/tag/v0.1.1) · [SHA-256 checksums](https://github.com/wyl1924/wyl-ops/releases/download/v0.1.1/SHA256SUMS.txt)
 
 The Mac builds have ad hoc signatures and have not been notarized by Apple. The Windows installer is unsigned. Your system may warn that it cannot verify the publisher.
 
@@ -51,6 +51,8 @@ The 25 desktop screenshots below were taken on macOS. Host addresses, account na
 | Credentials and preferences | Verify host fingerprints, optionally store credentials locally with encryption, choose light or dark mode, select a terminal palette and check for shortcut conflicts. |
 
 ## Windows Remote Desktop
+
+After a network interruption, the client waits for connectivity and retries up to three times by default. You can adjust or disable retries in Preferences. Authentication failures and certificate changes stop reconnection.
 
 Each RDP session opens in its own tab. The toolbar lets you fit the desktop to the window, switch to 1:1 scaling, send `Ctrl+Alt+Del` or open Task Manager.
 
@@ -127,6 +129,8 @@ The monitoring and transfer preferences control the sampling interval and how SF
 ## Application deployments and rollback
 
 The project overview lists environments, linked hosts, the latest package and the number of releases.
+
+In **项目部署 → 环境部署**, choose an environment and target hosts, then add components such as OpenJDK, Nginx, Redis, MySQL or DM. Check the hosts and packages, review the installation scripts and confirm deployment. You can then inspect verification results and deployment history for each host.
 
 ![Project overview](screenshots/project.png)
 
@@ -230,7 +234,7 @@ The iOS and HarmonyOS builds are for development. Sign the IPA or HAP before ins
 
 - **Android** requires JDK 17 and Android SDK 35. On Windows, replace `./android/gradlew` with `android\gradlew.bat`.
 - **iOS** requires Xcode on a Mac for local simulator builds. You can also run [Package iOS](.github/workflows/package-ios.yml) manually in GitHub Actions to produce a simulator app for Apple silicon, an unsigned IPA and an Xcode archive. To test on an iPhone, open `ios/WylOps.xcodeproj` in Xcode and configure signing.
-- **HarmonyOS NEXT** was built with Command Line Tools 6.1.1.280 for macOS and JDK 17. Set `HARMONY_CLI` to the extracted `command-line-tools` directory. On the first build, the [native dependency script](harmonyos/scripts/build-native-deps.sh) downloads and verifies OpenSSL and libssh2, then compiles both libraries for ARM64 and x86_64. The release and debug HAP files include both architectures. The default output directory is `release/mobile-0.1.0/`.
+- **HarmonyOS NEXT** was built with Command Line Tools 6.1.1.280 for macOS and JDK 17. Set `HARMONY_CLI` to the extracted `command-line-tools` directory. On the first build, the [native dependency script](harmonyos/scripts/build-native-deps.sh) downloads and verifies OpenSSL and libssh2, then compiles both libraries for ARM64 and x86_64. The release and debug HAP files include both architectures. The default output directory is `release/mobile-0.1.1/`.
 
 On macOS, the [Xcode helper](scripts/install-xcode-to-wyl.sh) reuses an existing Xcode installation or calls `xcodes` before building the simulator app. The [DevEco Studio helper](scripts/install-deveco-from-archive.sh) accepts a local DMG or ZIP file and starts the HarmonyOS build. Set `WYL_INSTALL_ROOT` to choose where new tools are installed.
 

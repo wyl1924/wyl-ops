@@ -247,6 +247,22 @@ function parseX224Negotiation(packet) {
   return { selectedProtocol: 0 }
 }
 
+// RDCleanPath carries network failures as Winsock codes. Protocol errors and
+// certificate failures must not look like a retryable network interruption.
+const WSA_CODES = {
+  ENETDOWN: 10050, ENETUNREACH: 10051, ENETRESET: 10052,
+  ECONNABORTED: 10053, ECONNRESET: 10054, EPIPE: 10054,
+  ETIMEDOUT: 10060, ECONNREFUSED: 10061, EHOSTDOWN: 10064, EHOSTUNREACH: 10065,
+  ENOTFOUND: 11001, EAI_AGAIN: 11002,
+}
+
+function socketError(code, message, cause) {
+  const err = new Error(message, { cause })
+  err.code = code
+  if (WSA_CODES[code]) err.wsaCode = WSA_CODES[code]
+  return err
+}
+
 /**
  * Read a complete TPKT frame (4-byte header + payload) over raw TCP before TLS upgrade.
  */
@@ -261,16 +277,16 @@ function readTpktFrame(socket, timeoutMs = 12_000) {
     }
     const timer = setTimeout(() => {
       cleanup()
-      reject(new Error('等待 RDP 服务器 X.224 握手响应超时'))
+      reject(socketError('ETIMEDOUT', '等待 RDP 服务器 X.224 握手响应超时'))
     }, timeoutMs)
 
     const onError = err => {
       cleanup()
-      reject(err)
+      reject(socketError(err.code, err.message, err))
     }
     const onClose = () => {
       cleanup()
-      reject(new Error('RDP 服务器在握手阶段关闭了连接'))
+      reject(socketError('ECONNRESET', 'RDP 服务器在 X.224 握手阶段关闭了连接（ECONNRESET）'))
     }
     const onData = chunk => {
       buf = buf.length ? Buffer.concat([buf, chunk]) : chunk
@@ -305,32 +321,28 @@ function connectTcp(host, port, timeoutMs = 12_000) {
     const s = net.createConnection({ host, port })
     const timer = setTimeout(() => {
       s.destroy()
-      const err = new Error(`RDP 端口 ${host}:${port} 连接超时（${Math.round(timeoutMs / 1000)}s），请检查目标是否开启远程桌面、防火墙或 SSH 跳板机`)
-      err.wsaCode = 10060
-      reject(err)
+      reject(socketError('ETIMEDOUT', `RDP 端口 ${host}:${port} 连接超时（${Math.round(timeoutMs / 1000)}s），请检查目标是否开启远程桌面、防火墙或 SSH 跳板机`))
     }, timeoutMs)
     s.once('connect', () => {
       clearTimeout(timer)
       s.setNoDelay(true)
+      s.setKeepAlive(true, 60_000)
       resolve(s)
     })
     s.once('error', err => {
       clearTimeout(timer)
       const code = err?.code || ''
-      let wrapped
+      let message
       if (code === 'ECONNREFUSED') {
-        wrapped = new Error(`RDP 端口 ${host}:${port} 连接被拒绝，请确认目标 Windows 已开启远程桌面或 SSH 隧道正常`)
-        wrapped.wsaCode = 10061
-      } else if (code === 'ENOTFOUND') {
-        wrapped = new Error(`无法解析 RDP 主机名：${host}`)
-        wrapped.wsaCode = 11001
+        message = `RDP 端口 ${host}:${port} 连接被拒绝，请确认目标 Windows 已开启远程桌面或 SSH 隧道正常`
+      } else if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') {
+        message = `无法解析 RDP 主机名：${host}（${code}）`
       } else if (code === 'EHOSTUNREACH' || code === 'ENETUNREACH') {
-        wrapped = new Error(`无法路由至 RDP 服务器 ${host}:${port}（${code}）`)
-        wrapped.wsaCode = 10065
+        message = `无法路由至 RDP 服务器 ${host}:${port}（${code}）`
       } else {
-        wrapped = new Error(`无法连接 RDP 服务器：${err.message}`)
+        message = `无法连接 RDP 服务器：${err.message}`
       }
-      reject(wrapped)
+      reject(socketError(code, message, err))
     })
   })
 }
@@ -353,87 +365,174 @@ function getRdpTlsCiphers() {
   return cachedRdpCiphers
 }
 
-function createRdpTlsOptions(socket, targetHost) {
-  return {
-    socket,
-    rejectUnauthorized: false,
-    servername: net.isIP(targetHost) ? undefined : targetHost,
-    minVersion: 'TLSv1',
-    maxVersion: 'TLSv1.3',
-    ciphers: getRdpTlsCiphers(),
+const KEY_USAGE_ERROR = 'ERR_SSL_KEY_USAGE_BIT_INCORRECT'
+const RDP_KEY_USAGE_ERROR_CODE = 0x4001 // RDCleanPath implementation-specific code
+const ECDHE_CIPHERS = 'ECDHE-RSA-AES128-GCM-SHA256:ECDHE-RSA-AES256-GCM-SHA384'
+
+function tlsHandshakeError(socket, cause) {
+  if (WSA_CODES[cause.code]) {
+    return socketError(cause.code, `RDP TLS 握手时连接中断（${cause.code}）：${cause.message}`, cause)
+  }
+  if (cause.code !== KEY_USAGE_ERROR) {
+    const err = new Error(`RDP TLS 握手失败：${cause.message}`, { cause })
+    err.tlsAlertCode = 40
+    return err
+  }
+
+  // BoringSSL exposes these synchronously in the error event, before the TLS
+  // handle is released. Missing details must never trigger a speculative retry.
+  let cipher = ''
+  let fingerprint = ''
+  try {
+    cipher = socket.getCipher()?.standardName || ''
+    const raw = socket.getPeerCertificate()?.raw
+    if (raw) fingerprint = formatFingerprint(raw)
+  } catch { /* handle already closed */ }
+  const usage = cipher.startsWith('TLS_RSA_WITH_') ? '密钥加密（keyEncipherment）'
+    : cipher ? '数字签名（digitalSignature）' : '所需密钥用途（Key Usage）'
+  const err = new Error(`RDP TLS 握手失败：KEY_USAGE_BIT_INCORRECT，远程桌面证书不允许 ${cipher || '当前 TLS 套件'} 的${usage}。请检查服务器 RDP 侦听器绑定的证书。`, { cause })
+  err.code = KEY_USAGE_ERROR
+  err.tlsAlertCode = 40
+  err.cipher = cipher
+  err.fingerprint = fingerprint
+  return err
+}
+
+function upgradeRdpTls(socket, host, timeoutMs, ecdheOnly) {
+  return new Promise((resolve, reject) => {
+    const tlsSocket = tls.connect({
+      socket,
+      // RDP commonly uses self-signed certificates. The session checks the
+      // user-confirmed leaf fingerprint before handing the stream to IronRDP.
+      rejectUnauthorized: false,
+      servername: net.isIP(host) ? undefined : host,
+      minVersion: ecdheOnly ? 'TLSv1.2' : 'TLSv1',
+      maxVersion: 'TLSv1.3',
+      ciphers: ecdheOnly ? ECDHE_CIPHERS : getRdpTlsCiphers(),
+    })
+    const timer = setTimeout(() => {
+      tlsSocket.destroy()
+      reject(socketError('ETIMEDOUT', 'RDP TLS 握手超时'))
+    }, timeoutMs)
+    const onClose = () => {
+      clearTimeout(timer)
+      reject(socketError('ECONNRESET', 'RDP 服务器在 TLS 握手阶段关闭了连接（ECONNRESET）'))
+    }
+    tlsSocket.once('close', onClose)
+    tlsSocket.once('secureConnect', () => {
+      clearTimeout(timer)
+      tlsSocket.removeListener('close', onClose)
+      resolve(tlsSocket)
+    })
+    tlsSocket.once('error', cause => {
+      clearTimeout(timer)
+      reject(tlsHandshakeError(tlsSocket, cause))
+    })
+  })
+}
+
+function checkFingerprint(expected, actual) {
+  if (expected && normalizeFingerprint(expected) !== normalizeFingerprint(actual)) {
+    const err = new Error('RDP 服务器证书 SHA-256 指纹已变更，已中止连接，请重新核对服务器证书')
+    err.tlsAlertCode = 42
+    throw err
   }
 }
 
-/**
- * Inspect RDP server X.509 certificate SHA-256 fingerprint (R22).
- * Requests PROTOCOL_SSL | PROTOCOL_HYBRID (0x03) so NLA-required Windows 10/11/Server hosts
- * succeed through X.224 and upgrade cleanly to TLS.
- */
+async function connectRdpOnce({ host, port, timeoutMs, x224Request, trustedFingerprint }, retry) {
+  const tcpSocket = await connectTcp(host, port, timeoutMs)
+  let tlsSocket
+  let selectedProtocol
+  try {
+    const serverAddr = formatServerAddr(tcpSocket.remoteAddress, host, port)
+    const waitFrame = readTpktFrame(tcpSocket, timeoutMs)
+    tcpSocket.write(x224Request)
+    const { packet: x224Response } = await waitFrame
+    selectedProtocol = parseX224Negotiation(x224Response).selectedProtocol
+    if (!selectedProtocol || (retry && selectedProtocol !== retry.selectedProtocol)) {
+      const err = new Error(retry ? 'RDP 重试时服务器选择的安全协议发生变化，已中止连接' : '目标 RDP 服务器未启用 TLS/NLA 安全层，请开启 TLS/NLA 远程桌面')
+      err.rdpNegFailureCode = 1
+      throw err
+    }
+
+    tlsSocket = await upgradeRdpTls(tcpSocket, host, timeoutMs, Boolean(retry))
+    const cert = tlsSocket.getPeerCertificate(true)
+    const certChain = extractCertChain(cert)
+    if (!certChain.length) throw new Error('未从 RDP 服务器获取到 X.509 证书链')
+    const fingerprint = formatFingerprint(certChain[0])
+    checkFingerprint(trustedFingerprint, fingerprint)
+    checkFingerprint(retry?.fingerprint, fingerprint)
+    return { x224Response, certChain, tlsSocket, serverAddr, cert, fingerprint, selectedProtocol }
+  } catch (err) {
+    const socket = tlsSocket || tcpSocket
+    socket.destroy()
+    if (err.code === KEY_USAGE_ERROR) {
+      err.selectedProtocol = selectedProtocol
+      if (err.fingerprint) {
+        checkFingerprint(trustedFingerprint, err.fingerprint)
+        checkFingerprint(retry?.fingerprint, err.fingerprint)
+      }
+    }
+    throw err
+  }
+}
+
+async function connectRdp(options) {
+  try {
+    return await connectRdpOnce(options)
+  } catch (err) {
+    // A signing-only RSA certificate can work with ECDHE. Never go the other
+    // direction, relax certificate checks, or reuse a failed TLS connection.
+    if (err.code !== KEY_USAGE_ERROR || !err.cipher?.startsWith('TLS_RSA_WITH_') || !err.fingerprint) throw err
+    try {
+      return await connectRdpOnce(options, err)
+    } catch (retryError) {
+      if (retryError.tlsAlertCode === 42) throw retryError
+      if (retryError.wsaCode) {
+        retryError.message = `ECDHE 重试期间网络中断：${retryError.message}。首次握手：${err.message}`
+        throw retryError
+      }
+      err.message += ` 使用 TLS 1.2 及以上版本重试 ECDHE 失败：${retryError.message}`
+      throw err
+    }
+  }
+}
+
+// TPKT + X.224 CR with PROTOCOL_SSL | PROTOCOL_HYBRID to support NLA-required hosts.
+const RDP_PROBE_REQUEST = Buffer.from([
+  0x03, 0x00, 0x00, 0x13,
+  0x0e, 0xe0, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x01, 0x00, 0x08, 0x00, 0x03, 0x00, 0x00, 0x00,
+])
+
 export async function probeRdpCertificate({ host, port = 3389, timeoutMs = 10_000 }) {
   const targetHost = String(host || '').trim()
   const targetPort = Number(port) || 3389
   if (!targetHost || targetHost.length > 253) throw new Error('请输入有效的 RDP 主机地址')
   if (!Number.isInteger(targetPort) || targetPort < 1 || targetPort > 65535) throw new Error('无效的 RDP 端口')
 
-  const rawSocket = await connectTcp(targetHost, targetPort, timeoutMs)
+  const { tlsSocket, cert, fingerprint, selectedProtocol } = await connectRdp({
+    host: targetHost, port: targetPort, timeoutMs, x224Request: RDP_PROBE_REQUEST,
+  })
   try {
-    // TPKT + X.224 Connection Request with RDP_NEG_REQ: PROTOCOL_SSL (0x01) | PROTOCOL_HYBRID (0x02) = 0x03
-    const x224Req = Buffer.from([
-      0x03, 0x00, 0x00, 0x13,
-      0x0e, 0xe0, 0x00, 0x00, 0x00, 0x00, 0x00,
-      0x01, 0x00, 0x08, 0x00, 0x03, 0x00, 0x00, 0x00,
-    ])
-    const waitFrame = readTpktFrame(rawSocket, timeoutMs)
-    rawSocket.write(x224Req)
-    const { packet } = await waitFrame
-    const neg = parseX224Negotiation(packet)
-    if (neg.selectedProtocol === 0) {
-      throw new Error('服务器仅协商了传统标准 RDP 加密（未启用 TLS/NLA），现代安全客户端要求启用 TLS/NLA')
+    return {
+      host: targetHost,
+      port: targetPort,
+      authorized: tlsSocket.authorized === true,
+      authError: tlsSocket.authorizationError ? String(tlsSocket.authorizationError) : '',
+      fingerprint256: fingerprint,
+      subject: cert.subject?.CN || JSON.stringify(cert.subject || {}),
+      issuer: cert.issuer?.CN || cert.issuer?.O || JSON.stringify(cert.issuer || {}),
+      validFrom: cert.valid_from || '',
+      validTo: cert.valid_to || '',
+      selectedProtocol,
+      tlsProtocol: tlsSocket.getProtocol() || '',
     }
-
-    const certInfo = await new Promise((resolve, reject) => {
-      const tlsSock = tls.connect(createRdpTlsOptions(rawSocket, targetHost))
-      const timer = setTimeout(() => {
-        tlsSock.destroy()
-        reject(new Error('RDP TLS 证书握手超时'))
-      }, timeoutMs)
-      tlsSock.once('secureConnect', () => {
-        clearTimeout(timer)
-        const cert = tlsSock.getPeerCertificate(true)
-        const rawDer = cert?.raw
-        const fp = rawDer ? formatFingerprint(rawDer) : (cert?.fingerprint256 || '')
-        const out = {
-          host: targetHost,
-          port: targetPort,
-          authorized: tlsSock.authorized === true,
-          authError: tlsSock.authorizationError ? String(tlsSock.authorizationError) : '',
-          fingerprint256: fp,
-          subject: cert?.subject?.CN || JSON.stringify(cert?.subject || {}),
-          issuer: cert?.issuer?.CN || cert?.issuer?.O || JSON.stringify(cert?.issuer || {}),
-          validFrom: cert?.valid_from || '',
-          validTo: cert?.valid_to || '',
-          selectedProtocol: neg.selectedProtocol,
-          tlsProtocol: tlsSock.getProtocol() || '',
-        }
-        tlsSock.end()
-        resolve(out)
-      })
-      tlsSock.once('error', err => {
-        clearTimeout(timer)
-        reject(new Error(`RDP TLS 握手失败：${err.message}`))
-      })
-    })
-    return certInfo
-  } catch (err) {
-    rawSocket.destroy()
-    throw err
+  } finally {
+    tlsSocket.end()
   }
 }
 
-/**
- * Perform full RDCleanPath upstream handshake:
- * TCP connect -> X.224 CR/CC -> TLS upgrade -> verify pinned leaf cert fingerprint -> return TLS stream & cert chain.
- */
 export async function performRdpUpstreamHandshake({
   host,
   port,
@@ -441,65 +540,10 @@ export async function performRdpUpstreamHandshake({
   trustedFingerprint = '',
   timeoutMs = 15_000,
 }) {
-  const tcpSocket = await connectTcp(host, port, timeoutMs)
-  try {
-    const remoteAddress = tcpSocket.remoteAddress || host
-    const waitFrame = readTpktFrame(tcpSocket, timeoutMs)
-    tcpSocket.write(x224Request)
-    const { packet: x224Response } = await waitFrame
-    const neg = parseX224Negotiation(x224Response)
-    if (neg.selectedProtocol === 0) {
-      const err = new Error('目标 RDP 服务器未启用 TLS/NLA 安全层，请开启 TLS/NLA 远程桌面')
-      err.rdpNegFailureCode = 1
-      throw err
-    }
-
-    const { tlsSocket, certChain } = await new Promise((resolve, reject) => {
-      const sock = tls.connect(createRdpTlsOptions(tcpSocket, host))
-      const timer = setTimeout(() => {
-        sock.destroy()
-        reject(new Error('RDP TLS 握手超时'))
-      }, timeoutMs)
-      sock.once('secureConnect', () => {
-        clearTimeout(timer)
-        const peerCert = sock.getPeerCertificate(true)
-        const chain = extractCertChain(peerCert)
-        if (chain.length === 0) {
-          sock.destroy()
-          reject(new Error('未从 RDP 服务器获取到 X.509 证书链'))
-          return
-        }
-        if (trustedFingerprint) {
-          const actualFp = normalizeFingerprint(formatFingerprint(chain[0]))
-          const expectedFp = normalizeFingerprint(trustedFingerprint)
-          if (actualFp !== expectedFp) {
-            sock.destroy()
-            const err = new Error('RDP 服务器证书指纹已变更，与当前标签页信任的 SHA-256 指纹不一致，已中止连接')
-            err.tlsAlertCode = 42
-            reject(err)
-            return
-          }
-        }
-        resolve({ tlsSocket: sock, certChain: chain })
-      })
-      sock.once('error', err => {
-        clearTimeout(timer)
-        const wrapped = new Error(`RDP TLS 握手失败：${err.message}`)
-        wrapped.tlsAlertCode = 40
-        reject(wrapped)
-      })
-    })
-
-    return {
-      x224Response,
-      certChain,
-      tlsSocket,
-      serverAddr: formatServerAddr(remoteAddress, host, port),
-    }
-  } catch (err) {
-    tcpSocket.destroy()
-    throw err
-  }
+  const { x224Response, certChain, tlsSocket, serverAddr } = await connectRdp({
+    host, port, timeoutMs, x224Request, trustedFingerprint,
+  })
+  return { x224Response, certChain, tlsSocket, serverAddr }
 }
 
 // ============================================================================
@@ -784,7 +828,11 @@ export function createLocalRdpProxyServer() {
         tlsSocket.on('close', teardown)
         tlsSocket.on('error', teardown)
       } catch (err) {
-        const errorCode = err?.rdpNegFailureCode ? 2 : 1
+        // Code 1 + HTTP 502 without more detail is treated as a transient
+        // transport failure by older clients. Malformed TPKT, X.224 and
+        // RDCleanPath messages must instead be reported as protocol errors.
+        const errorCode = err?.code === KEY_USAGE_ERROR ? RDP_KEY_USAGE_ERROR_CODE
+          : err?.wsaCode || err?.tlsAlertCode === 42 ? 1 : 2
         try {
           ws.sendBinary(buildRDCleanPathError(errorCode, {
             httpStatusCode: err?.httpStatusCode ?? 502,

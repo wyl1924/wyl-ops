@@ -130,7 +130,7 @@ export function SettingsView({
         <div>
           <h1 className="page-title">偏好设置</h1>
           <div className="page-hint">
-            WYL Ops {appInfo?.version || '0.1.0'} · {appInfo?.osName || '桌面端'} · 所有配置仅保存在本机，无云端同步
+            WYL Ops {appInfo?.version || '0.1.1'} · {appInfo?.osName || '桌面端'} · 所有配置仅保存在本机，无云端同步
           </div>
         </div>
         <div className="row">
@@ -440,7 +440,7 @@ export function SettingsView({
               />
             </div>
             <div className="field">
-              <label className="field-label">断线自动重连次数上限（0 表示仅手动重连）</label>
+              <label className="field-label">断线自动重连次数上限（含 RDP，0 表示仅手动重连）</label>
               <input
                 className="input-control mono"
                 type="number"
@@ -451,7 +451,7 @@ export function SettingsView({
               />
             </div>
           </div>
-          <Notice tone="blue">任何重连均不会自动重放断线前正在执行的命令，且不缓存密码。</Notice>
+          <Notice tone="blue">重连不会重放命令或键鼠操作。RDP 仅在已连接的桌面意外断网时自动重试，证书指纹变化或认证失败时停止。</Notice>
         </div>
       )}
 

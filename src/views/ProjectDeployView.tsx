@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ArrowRight,
   Box,
+  Cpu,
   Download,
   History,
   Layers,
@@ -44,6 +45,8 @@ import {
 } from '../core/store.ts'
 import type {
   AppPackage,
+  EnvComponentConfig,
+  EnvDeployRecord,
   EnvKind,
   EnvironmentConfig,
   HostProfile,
@@ -55,6 +58,7 @@ import type {
 } from '../core/types.ts'
 import { CopyButton, Modal, Notice, ProgressBar, StepBar, Tag } from '../components/UiPrimitives.tsx'
 import { bridge } from '../platform/bridge.ts'
+import { EnvDeploySection } from './EnvDeploySection.tsx'
 
 export interface DeployWorkspaceState {
   projectId: string
@@ -71,6 +75,7 @@ interface Props {
   projects: Project[]
   packages: AppPackage[]
   releases: ReleaseRecord[]
+  envDeployRecords: EnvDeployRecord[]
   profiles: HostProfile[]
   sessionTabs: SessionTab[]
   deployState: DeployWorkspaceState
@@ -83,6 +88,8 @@ interface Props {
   onVerifyPackage: (pkgId: string, expectedSha: string) => void
   onCreateRelease: (rec: ReleaseRecord) => void
   onUpdateRelease: (recId: string, updater: (prev: ReleaseRecord) => ReleaseRecord) => void
+  onCreateEnvDeployRecord: (rec: EnvDeployRecord) => void
+  onUpdateEnvDeployRecord: (recId: string, updater: (prev: EnvDeployRecord) => EnvDeployRecord) => void
   nextReleaseSeq: () => number
   onAddNotification: (tone: 'green' | 'blue' | 'amber' | 'red', title: string, detail: string) => void
   onOpenConnectForHost: (profile: HostProfile) => void
@@ -98,6 +105,7 @@ export function ProjectDeployView(props: Props) {
     projects,
     packages,
     releases,
+    envDeployRecords,
     profiles,
     sessionTabs,
     deployState,
@@ -110,13 +118,15 @@ export function ProjectDeployView(props: Props) {
     onVerifyPackage,
     onCreateRelease,
     onUpdateRelease,
+    onCreateEnvDeployRecord,
+    onUpdateEnvDeployRecord,
     nextReleaseSeq,
     onAddNotification,
     onOpenConnectForHost,
     onOpenServiceCheck,
   } = props
 
-  const [subTab, setSubTab] = useState<'overview' | 'packages' | 'envs' | 'deploy' | 'releases'>('overview')
+  const [subTab, setSubTab] = useState<'overview' | 'packages' | 'envs' | 'env_deploy' | 'deploy' | 'releases'>('overview')
   const [projectSearch, setProjectSearch] = useState('')
   const [projectModal, setProjectModal] = useState<{ mode: 'new' | 'edit'; project?: Project } | null>(null)
   const [envModal, setEnvModal] = useState<{ env?: EnvironmentConfig } | null>(null)
@@ -917,11 +927,14 @@ export function ProjectDeployView(props: Props) {
         </div>
       </div>
 
-      {/* 5 standard project tabs matching UI-C01..C24 */}
+      {/* Project tabs: Overview, Packages, Envs, Env Deploy (Middleware/Xinchuang), App Deploy, Releases */}
       <div className="subtabs">
         <button type="button" className={`subtab-btn ${subTab === 'overview' ? 'active' : ''}`} onClick={() => setSubTab('overview')}>项目概览</button>
         <button type="button" className={`subtab-btn ${subTab === 'packages' ? 'active' : ''}`} onClick={() => setSubTab('packages')}>软件包 ({projectPackages.length})</button>
         <button type="button" className={`subtab-btn ${subTab === 'envs' ? 'active' : ''}`} onClick={() => setSubTab('envs')}>环境配置 ({activeProject?.environments.length || 0})</button>
+        <button type="button" className={`subtab-btn ${subTab === 'env_deploy' ? 'active' : ''}`} onClick={() => setSubTab('env_deploy')}>
+          环境部署 ({activeEnv?.envComponents?.length || 0})
+        </button>
         <button type="button" className={`subtab-btn ${subTab === 'deploy' ? 'active' : ''}`} onClick={() => setSubTab('deploy')}>部署升级</button>
         <button type="button" className={`subtab-btn ${subTab === 'releases' ? 'active' : ''}`} onClick={() => setSubTab('releases')}>发布记录 ({projectReleases.length})</button>
       </div>
@@ -964,6 +977,7 @@ export function ProjectDeployView(props: Props) {
             <b>环境与关联主机</b>
             <div className="row">
               <button type="button" className="btn btn-sm" onClick={() => setSubTab('envs')}><SlidersHorizontal size={13} /> 环境配置</button>
+              <button type="button" className="btn btn-sm" onClick={() => setSubTab('env_deploy')}><Cpu size={13} /> 环境部署</button>
               <button type="button" className="btn btn-sm" onClick={() => setSubTab('packages')}><Package size={13} /> 查看软件包</button>
             </div>
           </div>
@@ -974,6 +988,7 @@ export function ProjectDeployView(props: Props) {
                 <tr>
                   <th>环境</th>
                   <th>关联主机</th>
+                  <th>基础环境组件</th>
                   <th>服务名</th>
                   <th>部署目录</th>
                   <th>最近发布</th>
@@ -983,24 +998,42 @@ export function ProjectDeployView(props: Props) {
               <tbody>
                 {activeProject.environments.map(env => {
                   const lastRel = projectReleases.find(r => r.envId === env.id)
+                  const envComps = env.envComponents || []
                   return (
                     <tr key={env.id}>
                       <td><Tag tone={envTone(env.kind)}>{env.name}</Tag></td>
                       <td>{env.hostIds.length} 台</td>
+                      <td>
+                        {envComps.length > 0
+                          ? envComps.map(c => c.name).join(' · ')
+                          : <span className="dim">未规划</span>}
+                      </td>
                       <td className="mono">{env.serviceName}</td>
                       <td className="mono">{env.deployDir}</td>
                       <td>{lastRel ? `#${lastRel.seq} · v${lastRel.toVersion} (${lastRel.startedAt})` : '暂无发布'}</td>
                       <td>
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-primary"
-                          onClick={() => {
-                            switchEnvironment(env.id)
-                            setSubTab('deploy')
-                          }}
-                        >
-                          进入部署
-                        </button>
+                        <div className="row" style={{ gap: 6 }}>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() => {
+                              switchEnvironment(env.id)
+                              setSubTab('env_deploy')
+                            }}
+                          >
+                            环境部署
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-primary"
+                            onClick={() => {
+                              switchEnvironment(env.id)
+                              setSubTab('deploy')
+                            }}
+                          >
+                            应用部署
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   )
@@ -1155,6 +1188,37 @@ export function ProjectDeployView(props: Props) {
             </table>
           </div>
         </div>
+      )}
+
+      {/* SUBTAB 3.5: Environment / Middleware & Xinchuang Base Deployment */}
+      {subTab === 'env_deploy' && activeProject && (
+        activeEnv ? (
+          <EnvDeploySection
+            project={activeProject}
+            env={activeEnv}
+            profiles={profiles}
+            sessionTabs={sessionTabs}
+            records={envDeployRecords}
+            demoMode={demoMode}
+            isMobile={isMobile}
+            onSwitchEnvironment={switchEnvironment}
+            onSaveEnvironmentComponents={(envId: string, nextComponents: EnvComponentConfig[]) => {
+              const nextEnvs = activeProject.environments.map(e =>
+                e.id === envId ? { ...e, envComponents: nextComponents } : e,
+              )
+              onSaveProject({ ...activeProject, environments: nextEnvs })
+            }}
+            onOpenHostLink={envId => setHostLinkEnvId(envId)}
+            onOpenConnectForHost={onOpenConnectForHost}
+            onOpenServiceCheck={onOpenServiceCheck}
+            onCreateRecord={onCreateEnvDeployRecord}
+            onUpdateRecord={onUpdateEnvDeployRecord}
+            nextSeq={nextReleaseSeq}
+            onAddNotification={onAddNotification}
+          />
+        ) : (
+          <Notice tone="amber">当前项目尚未创建环境，请先前往「环境配置」新建环境并关联目标主机。</Notice>
+        )
       )}
 
       {/* SUBTAB 4: Deployment & Rolling Upgrade (F14: UI-C10..C18) */}
@@ -1953,6 +2017,7 @@ function EnvEditModal({
       targetFileName: targetFileName.trim() || 'app.jar',
       serviceName: serviceName.trim(),
       restartCommand: restartCommand.trim(),
+      envComponents: env?.envComponents || [],
       healthCheck: {
         mode: hcMode,
         url: hcUrl.trim(),

@@ -237,7 +237,7 @@ class PlatformBridge {
       return {
         platform: 'android',
         osName: 'Android',
-        version: '0.1.0',
+        version: '0.1.1',
         homeDir: '',
         downloadsDir: '系统文件选择器',
         dataDir: 'Android 应用私有目录',
@@ -248,7 +248,7 @@ class PlatformBridge {
       return {
         platform: 'ios',
         osName: 'iOS',
-        version: '0.1.0',
+        version: '0.1.1',
         homeDir: '',
         downloadsDir: '系统“文件”应用',
         dataDir: 'iOS App Sandbox',
@@ -259,7 +259,7 @@ class PlatformBridge {
       return {
         platform: 'harmonyos',
         osName: 'HarmonyOS NEXT',
-        version: '0.1.0',
+        version: '0.1.1',
         homeDir: '',
         downloadsDir: '鸿蒙系统文件选择器',
         dataDir: 'HarmonyOS 应用沙箱',
@@ -269,7 +269,7 @@ class PlatformBridge {
     return {
       platform: 'web',
       osName: 'Web 预览',
-      version: '0.1.0',
+      version: '0.1.1',
       homeDir: '',
       downloadsDir: '',
       dataDir: 'localStorage',

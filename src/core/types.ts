@@ -157,6 +157,155 @@ export interface EnvironmentConfig {
   serviceName: string
   restartCommand: string
   healthCheck: HealthCheckConfig
+  envComponents?: EnvComponentConfig[]
+}
+
+// Environment / Middleware & Xinchuang Base Deployment
+export type EnvComponentKind =
+  | 'openjdk'
+  | 'nginx'
+  | 'redis'
+  | 'mysql'
+  | 'postgresql'
+  | 'tongrds'
+  | 'kingbase'
+  | 'dameng'
+  | 'xugu'
+  | 'tongweb'
+  | 'custom'
+
+export type EnvComponentCategory = 'runtime' | 'middleware' | 'database' | 'xinchuang' | 'custom'
+
+export type EnvInstallSource = 'offline_package' | 'remote_path' | 'online_repo'
+
+export interface EnvComponentConfig {
+  id: string
+  kind: EnvComponentKind
+  name: string
+  version: string
+  installSource: EnvInstallSource
+  // Local package metadata (for offline_package; never stores secrets)
+  localPackagePath: string
+  localPackageName: string
+  localPackageSize: number
+  localPackageSha256: string
+  // Remote pre-staged package path (for remote_path)
+  remotePackagePath: string
+  // Optional license file (local upload or remote path, e.g. dm.key / license.dat)
+  licenseSource: 'none' | 'local' | 'remote'
+  localLicensePath: string
+  localLicenseName: string
+  localLicenseSha256: string
+  remoteLicensePath: string
+  // Deployment parameters
+  installDir: string
+  dataDir: string
+  port: number
+  serviceName: string
+  runUser: string
+  // Component-specific non-sensitive options (e.g. dbMode, pageSize, charset, maxMemory, instanceName, bindAddr)
+  extraOptions: Record<string, string>
+  // Optional user-customized install script override (empty = auto-generated)
+  customInstallScript: string
+  // Optional custom verification command override (empty = built-in component verifier)
+  verifyCommand: string
+  notes: string
+}
+
+export interface EnvHostInventoryItem {
+  kind: EnvComponentKind
+  installed: boolean
+  version: string
+  serviceStatus: string
+  listeningPorts: number[]
+}
+
+export interface EnvHostInventoryResult {
+  hostId: string
+  hostName: string
+  hostAddr: string
+  connected: boolean
+  osName: string
+  distroId: string
+  arch: string
+  kernel: string
+  pkgManager: string
+  hasPrivilege: boolean
+  privilegeDetail: string
+  items: EnvHostInventoryItem[]
+  probedAt: string
+  error: string
+}
+
+export interface EnvDeployPreflightCheck {
+  componentId: string
+  componentName: string
+  kind: EnvComponentKind
+  port: number
+  portInUse: boolean
+  portOccupier: string
+  dirNonEmpty: boolean
+  serviceActive: boolean
+  remotePkgExists: boolean | null
+  remoteLicenseExists: boolean | null
+  warning: string
+  blockingError: string
+}
+
+export interface EnvDeployHostPreflight {
+  hostId: string
+  hostName: string
+  hostAddr: string
+  sessionTabId: string | null
+  connected: boolean
+  osName: string
+  arch: string
+  pkgManager: string
+  hasPrivilege: boolean
+  privilegeDetail: string
+  tmpFreeBytes: number | null
+  installFreeBytes: number | null
+  checks: EnvDeployPreflightCheck[]
+  passed: boolean
+  error: string
+  checkedAt: string
+}
+
+export interface EnvDeployComponentResult {
+  componentId: string
+  componentName: string
+  kind: EnvComponentKind
+  version: string
+  status: 'pending' | 'running' | 'success' | 'failed' | 'skipped'
+  verifySummary: string
+  startedAt: string
+  finishedAt: string
+  logs: string[]
+}
+
+export interface EnvDeployHostResult {
+  hostId: string
+  hostName: string
+  hostAddr: string
+  status: 'pending' | 'running' | 'success' | 'partial' | 'failed' | 'skipped'
+  components: EnvDeployComponentResult[]
+  startedAt: string
+  finishedAt: string
+}
+
+export interface EnvDeployRecord {
+  id: string
+  seq: number
+  projectId: string
+  projectName: string
+  envId: string
+  envName: string
+  envKind: EnvKind
+  componentNames: string[]
+  status: 'running' | 'success' | 'partial' | 'failed'
+  startedAt: string
+  finishedAt: string
+  hosts: EnvDeployHostResult[]
 }
 
 export interface AppPackage {
@@ -491,7 +640,7 @@ export interface DiagHistoryEntry {
 // Tasks & Notifications & Preferences
 export interface AppTask {
   id: string
-  kind: 'transfer' | 'deploy' | 'rollback' | 'offline' | 'capture' | 'command'
+  kind: 'transfer' | 'deploy' | 'rollback' | 'offline' | 'capture' | 'command' | 'env_deploy'
   title: string
   hostName: string
   status: 'running' | 'done' | 'failed' | 'cancelled' | 'unknown'
@@ -731,6 +880,7 @@ export interface PersistedStore {
   projects: Project[]
   packages: AppPackage[]
   releases: ReleaseRecord[]
+  envDeployRecords: EnvDeployRecord[]
   releaseSeq: number
   customCommands: CustomCommand[]
   favoriteNoteIds: string[]

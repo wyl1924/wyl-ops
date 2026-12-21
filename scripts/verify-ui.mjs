@@ -56,7 +56,7 @@ app.whenReady().then(async () => {
         result: {
           platform: process.platform,
           osName: process.platform === 'darwin' ? 'macOS' : 'Windows',
-          version: '0.1.0',
+          version: '0.1.1',
           homeDir: '/Users/demo',
           downloadsDir: path.join('/Users/demo', 'Downloads'),
           dataDir: tempData,

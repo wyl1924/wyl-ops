@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
+import { createHash, X509Certificate } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import { once } from 'node:events'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import net from 'node:net'
@@ -23,7 +24,8 @@ import { readLocalDocument, saveLocalDocument } from '../desktop/files.mjs'
 import { connectTelnet } from '../desktop/telnet.mjs'
 import http from 'node:http'
 import tls from 'node:tls'
-import { execFileSync } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
+import { promisify } from 'node:util'
 
 test('F10: desktop Telnet negotiates RFC 854 IAC options, exchanges I/O, and detects peer close', async t => {
   const receivedFromClient = []
@@ -671,4 +673,73 @@ test('In-tab RDP: RDCleanPath WebSocket proxy handshake, cert pin, authToken gua
   const legacyProbed = await probeRdpCertProxy({ host: '127.0.0.1', port: legacySrv.address().port, timeoutMs: 5000 })
   assert.equal(legacyProbed.subject, 'win-rdp-test.local')
   assert.equal(legacyProbed.tlsProtocol, 'TLSv1')
+})
+
+test('Electron RDP: enforce certificate Key Usage and keep the pin on ECDHE retry', async t => {
+  // Electron's BoringSSL enforces leaf Key Usage even during fingerprint probing.
+  // Avoid asking the Electron package to download its binary during an offline test.
+  const pkg = join(import.meta.dirname, '../node_modules/electron')
+  const binary = await readFile(join(pkg, 'path.txt'), 'utf8').catch(() => '')
+  const electron = join(process.env.ELECTRON_OVERRIDE_DIST_PATH || join(pkg, 'dist'), binary.trim())
+  if (!binary.trim() || !existsSync(electron)) return t.skip('Electron binary unavailable')
+
+  const dir = await mkdtemp(join(tmpdir(), 'wyl-rdp-ku-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  async function serve(usage, ciphers) {
+    const config = join(dir, 'openssl.cnf')
+    const keyFile = join(dir, 'key.pem')
+    await writeFile(config, [
+      '[req]', 'distinguished_name=dn', 'x509_extensions=ext', '[dn]', '[ext]',
+      `keyUsage=critical,${usage}`, 'extendedKeyUsage=serverAuth', '',
+    ].join('\n'))
+    const cert = execFileSync('openssl', [
+      'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-keyout', keyFile,
+      '-config', config, '-subj', '/CN=win-rdp-test.local',
+    ], { stdio: ['ignore', 'pipe', 'ignore'] })
+    const secure = tls.createServer({
+      key: await readFile(keyFile), cert, minVersion: 'TLSv1.2', maxVersion: 'TLSv1.2',
+      ciphers, honorCipherOrder: true,
+    })
+    let attempts = 0
+    const server = net.createServer(sock => {
+      sock.once('data', request => {
+        attempts++
+        assert.equal(request.toString('hex'), '030000130ee000000000000100080003000000')
+        sock.write(Buffer.from('030000130ed000001234000200080002000000', 'hex'))
+        secure.emit('connection', sock)
+      })
+    })
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    t.after(() => server.close())
+    return { port: server.address().port, pin: new X509Certificate(cert).fingerprint256, attempts: () => attempts }
+  }
+
+  const enc = await serve('keyEncipherment', 'ECDHE-RSA-AES128-GCM-SHA256:AES128-GCM-SHA256')
+  const sig = await serve('digitalSignature', 'AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256')
+  await promisify(execFile)(electron, ['--input-type=module', '-e', `
+    import assert from 'node:assert/strict'
+    import { probeRdpCertificate, performRdpUpstreamHandshake } from ${JSON.stringify(import.meta.resolve('../desktop/rdp-proxy.mjs'))}
+    assert.ok(process.versions.electron)
+    const opts = { host: '127.0.0.1', timeoutMs: 3000, x224Request: Buffer.from('030000130ee000000000000100080003000000', 'hex') }
+    const enc = { ...opts, port: ${enc.port}, trustedFingerprint: '${enc.pin}' }
+    const sig = { ...opts, port: ${sig.port}, trustedFingerprint: '${sig.pin}' }
+    for (const connect of [probeRdpCertificate, performRdpUpstreamHandshake]) {
+      await assert.rejects(connect(enc), err => {
+        assert.equal(err.code, 'ERR_SSL_KEY_USAGE_BIT_INCORRECT')
+        assert.match(err.message, /KEY_USAGE_BIT_INCORRECT/)
+        assert.match(err.message, /TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256/)
+        return true
+      })
+    }
+    const probed = await probeRdpCertificate(sig)
+    assert.equal(probed.fingerprint256, sig.trustedFingerprint)
+    assert.equal(probed.selectedProtocol, 2)
+    const { tlsSocket } = await performRdpUpstreamHandshake(sig)
+    assert.equal(tlsSocket.getCipher().standardName, 'TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256')
+    tlsSocket.destroy()
+    await assert.rejects(performRdpUpstreamHandshake({ ...sig, trustedFingerprint: enc.trustedFingerprint }), { tlsAlertCode: 42 })
+  `], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, timeout: 15_000 })
+  assert.equal(enc.attempts(), 2, 'must never fall back from ECDHE to static RSA')
+  assert.equal(sig.attempts(), 5, 'one ECDHE retry per compatible probe and handshake, none for a bad pin')
 })

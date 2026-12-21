@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   Clipboard,
@@ -31,6 +31,7 @@ import {
   clampRdpDimension,
   ensureIronRdpReady,
   formatIronRdpError,
+  nextRdpRetry,
   parseResolutionPreset,
   sendRdpKeyCombo,
   sendRdpUnicodeText,
@@ -96,6 +97,7 @@ export function RdpView({
   tunnels,
   tunnelRuntimes,
   reconnectNonce,
+  autoReconnectMaxRetries,
   consumePendingSecret,
   onUpdateTab,
   onRequestAuth,
@@ -114,6 +116,7 @@ export function RdpView({
   tunnels: TunnelRule[]
   tunnelRuntimes: Record<string, TunnelRuntime>
   reconnectNonce: number
+  autoReconnectMaxRetries: number
   consumePendingSecret: (tabId: string) => { secret: string; useSavedSecret: boolean } | null
   onUpdateTab: (tabId: string, patch: Partial<SessionTab>) => void
   onRequestAuth: (profile: HostProfile) => void
@@ -129,13 +132,12 @@ export function RdpView({
 
   const sessionRef = useRef<Session | null>(null)
   const proxySessionIdRef = useRef<string>('')
-  const manualDisconnectRef = useRef(false)
-  const unmountedRef = useRef(false)
+  // Invalidate callbacks from older probes, sessions and retry timers before teardown.
+  const connectionIdRef = useRef(0)
   const composingRef = useRef(false)
   const uploadedFilesRef = useRef<Map<number, File>>(new Map())
   const downloadStreamsRef = useRef<Map<number, ActiveDownloadState>>(new Map())
   const nextStreamIdRef = useRef(1)
-  const reconnectTimerRef = useRef<number | null>(null)
   const transientSecretRef = useRef<{ secret: string; useSavedSecret: boolean } | null>(null)
   const resizeDebounceRef = useRef<number | null>(null)
 
@@ -163,8 +165,11 @@ export function RdpView({
   const [remoteFiles, setRemoteFiles] = useState<RemoteClipboardFile[]>([])
   const [uploadedFiles, setUploadedFiles] = useState<UploadedFileStatus[]>([])
   const [dragActive, setDragActive] = useState(false)
-  const [reconnectAttempt, setReconnectAttempt] = useState(0)
-  const [reconnectCountdown, setReconnectCountdown] = useState<number | null>(null)
+  const [retry, setRetry] = useState<{ attempt: number; seconds: number; connectionId: number } | null>(null)
+  const [online, setOnline] = useState(() => navigator.onLine)
+  const retryLimit = Math.max(0, Math.min(5, Math.trunc(autoReconnectMaxRetries) || 0))
+  const retryLimitRef = useRef(retryLimit)
+  retryLimitRef.current = retryLimit
 
   touchModeRef.current = touchMode
 
@@ -226,15 +231,7 @@ export function RdpView({
     }
   }, [profile, tunnels, tunnelRuntimes, allProfiles, connectedSshTabs])
 
-  const clearReconnectTimer = useCallback(() => {
-    if (reconnectTimerRef.current !== null) {
-      window.clearInterval(reconnectTimerRef.current)
-      reconnectTimerRef.current = null
-    }
-    setReconnectCountdown(null)
-  }, [])
-
-  const teardownActiveSession = useCallback(async () => {
+  const teardownActiveSession = useCallback(() => {
     if (resizeDebounceRef.current !== null) {
       window.clearTimeout(resizeDebounceRef.current)
       resizeDebounceRef.current = null
@@ -247,28 +244,22 @@ export function RdpView({
     }
     const pid = proxySessionIdRef.current
     proxySessionIdRef.current = ''
-    if (pid) {
-      await bridge.rdpCloseProxySession(pid).catch(() => {})
-    }
+    if (pid) void bridge.rdpCloseProxySession(pid).catch(() => {})
     uploadedFilesRef.current.clear()
     downloadStreamsRef.current.clear()
     setRemoteFiles([])
     setUploadedFiles([])
   }, [])
 
-  // Pull any fresh secret queued by App.tsx when tab opens or re-authenticates
-  useEffect(() => {
-    const fresh = consumePendingSecret(tab.tabId)
-    if (fresh) {
-      transientSecretRef.current = fresh
-    }
-  }, [tab.tabId, reconnectNonce, consumePendingSecret])
-
   const startLiveRdpConnection = useCallback(async (
     fingerprintToPin: string,
     overrideLegacyGraphics?: boolean,
     overrideResolutionPreset?: string,
+    attempt = 0,
   ) => {
+    const connectionId = ++connectionIdRef.current
+    const isCurrent = () => connectionId === connectionIdRef.current
+    setRetry(null)
     if (!profile) return
     const effectiveLegacy = overrideLegacyGraphics !== undefined ? overrideLegacyGraphics : legacyGraphicsMode
     if (overrideLegacyGraphics !== undefined) setLegacyGraphicsMode(overrideLegacyGraphics)
@@ -299,9 +290,7 @@ export function RdpView({
       return
     }
 
-    clearReconnectTimer()
-    manualDisconnectRef.current = false
-    await teardownActiveSession()
+    teardownActiveSession()
 
     setPhase('connecting')
     setErrorInfo(null)
@@ -314,10 +303,11 @@ export function RdpView({
 
     let secretToUse = transientSecretRef.current?.secret || ''
     const useSaved = Boolean(transientSecretRef.current?.useSavedSecret || (!secretToUse && profile.hasSavedSecret))
+    let connectedAt: number | null = null
 
     try {
       await ensureIronRdpReady()
-      if (unmountedRef.current) return
+      if (!isCurrent()) return
 
       const proxy = await bridge.rdpCreateProxySession({
         host: gatewayInfo.host,
@@ -329,13 +319,16 @@ export function RdpView({
         sshSessionId: gatewayInfo.sshSessionId || undefined,
         timeoutMs: 15_000,
       })
+      if (!isCurrent()) {
+        void bridge.rdpCloseProxySession(proxy.sessionId).catch(() => {})
+        return
+      }
       proxySessionIdRef.current = proxy.sessionId
 
       const finalPassword = proxy.resolvedSecret || secretToUse
       secretToUse = '' // minimize plaintext lifetime
       if (!finalPassword) {
-        await bridge.rdpCloseProxySession(proxy.sessionId).catch(() => {})
-        proxySessionIdRef.current = ''
+        teardownActiveSession()
         setPhase('disconnected')
         onUpdateTab(tab.tabId, { status: 'auth_failed', errorStage: 'auth', errorMessage: '需要输入 Windows 登录密码' })
         onRequestAuth(profile)
@@ -373,7 +366,7 @@ export function RdpView({
       builder.extension(new Extension('enable_server_pointer', true))
 
       builder.canvasResizedCallback((w: number, h: number) => {
-        if (!unmountedRef.current && w > 0 && h > 0) {
+        if (isCurrent() && w > 0 && h > 0) {
           setDesktopSize({ width: w, height: h })
           onUpdateTab(tab.tabId, { rdpDesktopSize: { width: w, height: h } })
         }
@@ -381,6 +374,7 @@ export function RdpView({
 
       builder.setCursorStyleCallbackContext(canvas)
       builder.setCursorStyleCallback((kind: string, data?: string, hotspotX?: number, hotspotY?: number) => {
+        if (!isCurrent()) return
         const el = canvasRef.current
         if (!el) return
         if (kind === 'hidden' || kind === 'none') {
@@ -395,6 +389,7 @@ export function RdpView({
       // R24: Bidirectional Text Clipboard (CLIPRDR)
       if (profile.rdpEnableClipboard !== false) {
         builder.remoteClipboardChangedCallback((clipData: ClipboardData) => {
+          if (!isCurrent()) return
           try {
             if (clipData.isEmpty()) {
               setRemoteClipText('')
@@ -415,6 +410,7 @@ export function RdpView({
         })
 
         builder.forceClipboardUpdateCallback(() => {
+          if (!isCurrent()) return
           const sess = sessionRef.current
           if (!sess) return
           // Respond immediately without blocking on OS clipboard read prompts during Windows login/reactivation transition
@@ -425,7 +421,7 @@ export function RdpView({
       // R24: File Copy/Paste & Drag-Drop via CLIPRDR Virtual Channel
       if (profile.rdpEnableFileTransfer !== false) {
         builder.extension(new Extension('files_available_callback', (files: Array<{ name?: string; fileSize?: number }>, clipDataId: number) => {
-          if (unmountedRef.current) return
+          if (!isCurrent()) return
           const mapped: RemoteClipboardFile[] = (files || []).map((f, idx) => ({
             index: idx,
             name: f.name || `remote-file-${idx + 1}`,
@@ -441,6 +437,7 @@ export function RdpView({
         }))
 
         builder.extension(new Extension('file_contents_request_callback', async (req: { streamId: number; index: number; flags: number; position: number; size: number }) => {
+          if (!isCurrent()) return
           const sess = sessionRef.current
           if (!sess) return
           const file = uploadedFilesRef.current.get(req.index)
@@ -467,6 +464,7 @@ export function RdpView({
               const length = Number(req.size) || 0
               const slice = file.slice(start, start + length)
               const arr = new Uint8Array(await slice.arrayBuffer())
+              if (!isCurrent()) return
               sess.invokeExtension(new Extension('submit_file_contents', {
                 stream_id: req.streamId,
                 is_error: false,
@@ -489,6 +487,7 @@ export function RdpView({
         }))
 
         builder.extension(new Extension('file_contents_response_callback', async (resp: { streamId: number; isError: boolean; data: Uint8Array }) => {
+          if (!isCurrent()) return
           const dl = downloadStreamsRef.current.get(resp.streamId)
           if (!dl) return
           downloadStreamsRef.current.delete(resp.streamId)
@@ -563,7 +562,7 @@ export function RdpView({
       }
 
       const session = await builder.connect()
-      if (unmountedRef.current) {
+      if (!isCurrent()) {
         try { session.shutdown() } catch { /* ignore */ }
         await bridge.rdpCloseProxySession(proxy.sessionId).catch(() => {})
         return
@@ -576,7 +575,7 @@ export function RdpView({
       if (canvas.height !== actualSize.height) canvas.height = actualSize.height
       setDesktopSize(actualSize)
       setPhase('connected')
-      setReconnectAttempt(0)
+      connectedAt = Date.now()
       onUpdateTab(tab.tabId, {
         status: 'connected',
         connectedAt: formatTimestamp(),
@@ -588,68 +587,43 @@ export function RdpView({
       onAddNotification('green', `Windows 远程桌面已连接 · ${profile.name}`, `${gatewayInfo.label} · ${actualSize.width}×${actualSize.height}`)
 
       // Focus IME capture element so typing works right away
-      setTimeout(() => imeInputRef.current?.focus({ preventScroll: true }), 60)
+      setTimeout(() => {
+        if (isCurrent() && sessionRef.current === session) imeInputRef.current?.focus({ preventScroll: true })
+      }, 60)
 
-      // Run RDP frame loop until disconnected
-      session.run().then(info => {
-        if (unmountedRef.current) return
-        const reason = typeof info?.reason === 'function' ? info.reason() : '会话已结束'
-        void teardownActiveSession()
-        if (manualDisconnectRef.current) {
-          setPhase('disconnected')
-          onUpdateTab(tab.tabId, { status: 'disconnected', errorMessage: '' })
-          return
-        }
-        setPhase('disconnected')
-        onUpdateTab(tab.tabId, { status: 'disconnected', errorMessage: reason })
-        // Schedule cancelable exponential backoff reconnect
-        setReconnectAttempt(prev => {
-          const nextAttempt = prev + 1
-          if (nextAttempt <= 5 && fingerprintToPin) {
-            const delaySec = Math.min(30, Math.pow(2, nextAttempt))
-            setReconnectCountdown(delaySec)
-            let remain = delaySec
-            reconnectTimerRef.current = window.setInterval(() => {
-              remain -= 1
-              if (remain <= 0) {
-                clearReconnectTimer()
-                void startLiveRdpConnection(fingerprintToPin, effectiveLegacy)
-              } else {
-                setReconnectCountdown(remain)
-              }
-            }, 1000)
-          }
-          return nextAttempt
-        })
-      }).catch(err => {
-        if (unmountedRef.current) return
-        void teardownActiveSession()
-        if (manualDisconnectRef.current) {
-          setPhase('disconnected')
-          onUpdateTab(tab.tabId, { status: 'disconnected', errorMessage: '' })
-          return
-        }
-        const diag = formatIronRdpError(err)
-        setErrorInfo(diag)
-        setPhase('error')
-        onUpdateTab(tab.tabId, {
-          status: diag.stage === 'auth' ? 'auth_failed' : 'disconnected',
-          errorStage: diag.stage,
-          errorMessage: diag.summary,
-        })
-      })
+      // IronRDP resolves for a graceful disconnect (including remote logoff)
+      // and rejects on a broken transport. Never sign back in after logoff.
+      const info = await session.run()
+      if (!isCurrent()) return
+      const reason = info.reason()
+      connectionIdRef.current++
+      teardownActiveSession()
+      setPhase('disconnected')
+      onUpdateTab(tab.tabId, { status: 'disconnected', errorMessage: reason })
     } catch (err) {
-      if (unmountedRef.current) return
-      await teardownActiveSession()
+      if (!isCurrent()) return
+      const nextId = ++connectionIdRef.current
+      teardownActiveSession()
       const diag = formatIronRdpError(err)
-      setErrorInfo(diag)
+      const connectedMs = connectedAt === null ? null : Date.now() - connectedAt
+      const next = nextRdpRetry(diag, connectedMs, attempt, retryLimitRef.current)
+      if (diag.stage === 'fingerprint') setTrustedFp('')
+      if (diag.stage === 'auth') transientSecretRef.current = null
+      const exhausted = !next && diag.retryable && attempt > 0
+      const summary = exhausted ? `自动重连 ${attempt} 次未成功` : diag.summary
+      setErrorInfo({ ...diag, summary })
       setPhase('error')
       onUpdateTab(tab.tabId, {
-        status: diag.stage === 'auth' ? 'auth_failed' : 'unreachable',
+        status: diag.stage === 'auth' ? 'auth_failed' : connectedAt !== null || next ? 'disconnected' : 'unreachable',
         errorStage: diag.stage,
-        errorMessage: diag.summary,
+        errorMessage: summary,
+        rdpTrustedFingerprint: diag.stage === 'fingerprint' ? undefined : fingerprintToPin,
       })
-      onAddNotification('red', `RDP 连接失败 · ${profile.name}`, diag.summary)
+      if (next) {
+        setRetry({ ...next, connectionId: nextId })
+      } else {
+        onAddNotification('red', `RDP 连接失败 · ${profile.name}`, summary)
+      }
     }
   }, [
     profile,
@@ -658,7 +632,6 @@ export function RdpView({
     resolutionPreset,
     legacyGraphicsMode,
     tab.tabId,
-    clearReconnectTimer,
     teardownActiveSession,
     onUpdateTab,
     onRequestAuth,
@@ -667,6 +640,8 @@ export function RdpView({
 
   // Step 1: Probe RDP server certificate (per-tab R22 verification)
   const runCertProbeAndConnect = useCallback(async (forceReprobe = false) => {
+    const connectionId = ++connectionIdRef.current
+    setRetry(null)
     if (!profile) return
     if (demoMode) {
       setPhase('error')
@@ -688,7 +663,7 @@ export function RdpView({
       return
     }
 
-    clearReconnectTimer()
+    setTrustedFp('')
     setPhase('probing')
     setErrorInfo(null)
     setCertInfo(null)
@@ -702,38 +677,70 @@ export function RdpView({
         sshSessionId: gatewayInfo.sshSessionId || undefined,
         timeoutMs: 12_000,
       })
-      if (unmountedRef.current) return
+      if (connectionId !== connectionIdRef.current) return
+      if (!/^(?:[0-9a-f]{2}:){31}[0-9a-f]{2}$/i.test(info.fingerprint256)) {
+        throw new Error('未获取有效的 RDP 服务器证书 SHA-256 指纹，已停止连接')
+      }
       setCertInfo(info)
       setPhase('cert_confirm')
       onUpdateTab(tab.tabId, { status: 'connecting', errorMessage: '等待核对 RDP 证书 SHA-256 指纹' })
     } catch (err) {
-      if (unmountedRef.current) return
+      if (connectionId !== connectionIdRef.current) return
       const diag = formatIronRdpError(err)
       setErrorInfo(diag)
       setPhase('error')
-      onUpdateTab(tab.tabId, { status: 'unreachable', errorStage: 'connect', errorMessage: diag.summary })
+      onUpdateTab(tab.tabId, { status: 'unreachable', errorStage: diag.stage, errorMessage: diag.summary })
     }
-  }, [profile, demoMode, gatewayInfo, trustedFp, tab.tabId, clearReconnectTimer, onUpdateTab, startLiveRdpConnection])
+  }, [profile, demoMode, gatewayInfo, trustedFp, tab.tabId, onUpdateTab, startLiveRdpConnection])
 
-  // Initial probe on mount or when re-triggered via reconnectNonce
-  const lastNonceRef = useRef<number>(-1)
+  // Defer consuming the one-shot secret until the mount survives StrictMode cleanup.
+  const beginConnection = useEffectEvent(() => {
+    transientSecretRef.current = consumePendingSecret(tab.tabId)
+    void runCertProbeAndConnect()
+  })
   useEffect(() => {
-    if (lastNonceRef.current === reconnectNonce) return
-    lastNonceRef.current = reconnectNonce
-    void runCertProbeAndConnect(false)
-  }, [reconnectNonce, runCertProbeAndConnect])
-
-  // Cleanup on tab unmount
-  useEffect(() => {
-    unmountedRef.current = false
+    let cancelled = false
+    queueMicrotask(() => { if (!cancelled) beginConnection() })
     return () => {
-      unmountedRef.current = true
-      manualDisconnectRef.current = true
-      clearReconnectTimer()
+      cancelled = true
+      connectionIdRef.current++
       transientSecretRef.current = null
-      void teardownActiveSession()
+      teardownActiveSession()
     }
-  }, [clearReconnectTimer, teardownActiveSession])
+  }, [tab.tabId, reconnectNonce, teardownActiveSession])
+
+  // Connectivity hints only pause an existing countdown. Losing the hint must
+  // never close a working private-network connection.
+  useEffect(() => {
+    const sync = () => setOnline(navigator.onLine)
+    window.addEventListener('offline', sync)
+    window.addEventListener('online', sync)
+    return () => {
+      window.removeEventListener('offline', sync)
+      window.removeEventListener('online', sync)
+    }
+  }, [])
+
+  // Read the current SSH gateway, display settings and tab pin when the timer fires.
+  const tickRetry = useEffectEvent(() => {
+    if (!retry || retry.connectionId !== connectionIdRef.current || !navigator.onLine) return
+    if (demoMode || !trustedFp || retry.attempt > retryLimit) return
+    if (retry.seconds > 1) {
+      setRetry({ ...retry, seconds: retry.seconds - 1 })
+    } else {
+      void startLiveRdpConnection(trustedFp, undefined, undefined, retry.attempt)
+    }
+  })
+  useEffect(() => {
+    if (!retry) return
+    if (demoMode || !trustedFp || retry.attempt > retryLimit) {
+      setRetry(null)
+      return
+    }
+    if (!online) return
+    const timer = window.setTimeout(tickRetry, 1000)
+    return () => window.clearTimeout(timer)
+  }, [retry, online, demoMode, trustedFp, retryLimit])
 
   // Release stuck modifier keys whenever user switches to another tab or loses window focus
   useEffect(() => {
@@ -827,10 +834,11 @@ export function RdpView({
     }
   }
 
-  async function handleManualDisconnect() {
-    manualDisconnectRef.current = true
-    clearReconnectTimer()
-    await teardownActiveSession()
+  function handleManualDisconnect() {
+    connectionIdRef.current++
+    setRetry(null)
+    setErrorInfo(null)
+    teardownActiveSession()
     setPhase('disconnected')
     onUpdateTab(tab.tabId, { status: 'disconnected', errorMessage: '' })
   }
@@ -1331,7 +1339,7 @@ export function RdpView({
             </>
           )}
 
-          {phase !== 'connected' && phase !== 'connecting' && phase !== 'probing' && (
+          {!retry && phase !== 'connected' && phase !== 'connecting' && phase !== 'probing' && (
             <button type="button" className="btn btn-sm btn-primary" onClick={() => void runCertProbeAndConnect(false)}>
               <RefreshCw size={13} /> 重新连接
             </button>
@@ -1563,8 +1571,26 @@ export function RdpView({
             </div>
           )}
 
+          {retry && (
+            <div className="rdp-overlay">
+              <div className="card stack rdp-status-card" style={{ maxWidth: 420, width: '92%' }}>
+                <div className="row" style={{ gap: 8 }}>
+                  <RefreshCw size={18} className="amber" />
+                  <b>{online ? '远程桌面连接中断' : '网络已离线，等待恢复'}</b>
+                </div>
+                <div className="dim">
+                  {online ? `${retry.seconds} 秒后自动重连` : '网络恢复后继续重连'}（第 {retry.attempt}/{retryLimit} 次）
+                </div>
+                <div className="row" style={{ justifyContent: 'flex-end', gap: 8 }}>
+                  <button type="button" className="btn" onClick={handleManualDisconnect}>取消自动重连</button>
+                  <button type="button" className="btn btn-primary" onClick={() => void runCertProbeAndConnect()}>立即重连</button>
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Phase Overlay: Disconnected / Error (R26 / L10) */}
-          {(phase === 'disconnected' || phase === 'error') && (
+          {!retry && (phase === 'disconnected' || phase === 'error') && (
             <div className="rdp-overlay">
               <div className="card stack rdp-status-card" style={{ maxWidth: 560, width: '92%' }}>
                 <div className="rdp-error-head">
@@ -1573,11 +1599,6 @@ export function RdpView({
                     <b className="rdp-error-title">
                       {phase === 'error' ? (errorInfo?.summary || 'RDP 连接失败') : 'Windows 远程桌面已断开'}
                     </b>
-                    {reconnectCountdown !== null && (
-                      <div style={{ marginTop: 4 }}>
-                        <Tag tone="amber">{reconnectCountdown}s 后自动重连（第 {reconnectAttempt}/5 次）</Tag>
-                      </div>
-                    )}
                   </div>
                 </div>
                 {errorInfo?.advice && <Notice tone={errorInfo.stage === 'auth' ? 'amber' : 'red'}>{errorInfo.advice}</Notice>}
@@ -1591,16 +1612,13 @@ export function RdpView({
                   </div>
                 )}
                 <div className="row" style={{ justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap' }}>
-                  {reconnectCountdown !== null && (
-                    <button type="button" className="btn" onClick={clearReconnectTimer}>取消自动重连</button>
-                  )}
-                  {profile && (
+                  {profile && (phase === 'disconnected' || errorInfo?.stage === 'auth') && (
                     <button type="button" className="btn" onClick={() => onRequestAuth(profile)}>
                       <LockKeyhole size={14} /> 重新输入密码
                     </button>
                   )}
                   <button type="button" className="btn btn-primary" onClick={() => void runCertProbeAndConnect(phase === 'error' && errorInfo?.stage === 'fingerprint')}>
-                    <RefreshCw size={14} /> 立即重连
+                    <RefreshCw size={14} /> {errorInfo?.stage === 'fingerprint' ? '重新检查证书' : '立即重连'}
                   </button>
                 </div>
               </div>
