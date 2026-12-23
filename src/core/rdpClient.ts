@@ -250,11 +250,16 @@ export function nextRdpRetry(diag: RdpDiagnostic, connectedMs: number | null, at
 }
 
 function keyUsageFailure(detail: string): RdpDiagnostic {
-  const advice = /TLS_RSA_WITH_/i.test(detail)
-    ? '所选套件需要密钥加密（Key Encipherment），这张证书不允许该用途。请管理员检查服务器是否支持 ECDHE，以及 RDP-Tcp 证书是否允许数字签名。'
-    : /TLS_ECDHE_|TLS_AES_|TLS_CHACHA20_/i.test(detail)
-      ? '本次握手需要数字签名（Digital Signature），这张证书不允许该用途。请管理员为 RDP-Tcp 绑定允许数字签名和服务器身份验证的证书，再核对新指纹。'
-      : '请管理员检查 RDP-Tcp 证书的密钥用途（Key Usage）是否与 TLS 套件匹配，尤其是数字签名和密钥加密。'
+  let advice: string
+  if (/TLS 1\.2 RSA AES-GCM 重试失败/i.test(detail)) {
+    advice = '证书不允许 ECDHE 所需的数字签名（Digital Signature），TLS 1.2 RSA 兼容连接也失败了。请管理员为 RDP-Tcp 绑定允许数字签名和服务器身份验证的证书，再核对新指纹。'
+  } else if (/TLS_RSA_WITH_/i.test(detail)) {
+    advice = '所选套件需要密钥加密（Key Encipherment），这张证书不允许该用途。请管理员检查服务器是否支持 ECDHE，以及 RDP-Tcp 证书是否允许数字签名。'
+  } else if (/TLS_ECDHE_|TLS_AES_|TLS_CHACHA20_/i.test(detail)) {
+    advice = '本次握手需要数字签名（Digital Signature），这张证书不允许该用途。请管理员为 RDP-Tcp 绑定允许数字签名和服务器身份验证的证书，再核对新指纹。'
+  } else {
+    advice = '请管理员检查 RDP-Tcp 证书的密钥用途（Key Usage）是否与 TLS 套件匹配，尤其是数字签名和密钥加密。'
+  }
   return {
     stage: 'fingerprint',
     summary: '远程桌面证书的密钥用途不匹配',

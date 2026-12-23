@@ -1,6 +1,6 @@
 {
   "name": "wyl-ops",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "WYL Ops 跨平台中文运维客户端（macOS / Windows / Android / iOS / HarmonyOS NEXT）",
   "private": true,
   "type": "module",

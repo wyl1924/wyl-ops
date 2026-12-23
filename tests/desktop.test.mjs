@@ -675,7 +675,7 @@ test('In-tab RDP: RDCleanPath WebSocket proxy handshake, cert pin, authToken gua
   assert.equal(legacyProbed.tlsProtocol, 'TLSv1')
 })
 
-test('Electron RDP: enforce certificate Key Usage and keep the pin on ECDHE retry', async t => {
+test('Electron RDP: match Server 2019 certificate Key Usage and pin both TLS attempts', async t => {
   // Electron's BoringSSL enforces leaf Key Usage even during fingerprint probing.
   // Avoid asking the Electron package to download its binary during an offline test.
   const pkg = join(import.meta.dirname, '../node_modules/electron')
@@ -685,7 +685,7 @@ test('Electron RDP: enforce certificate Key Usage and keep the pin on ECDHE retr
 
   const dir = await mkdtemp(join(tmpdir(), 'wyl-rdp-ku-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
-  async function serve(usage, ciphers) {
+  async function serve(usage, ciphers, { retryServer, retryProtocol = 2 } = {}) {
     const config = join(dir, 'openssl.cnf')
     const keyFile = join(dir, 'key.pem')
     await writeFile(config, [
@@ -705,18 +705,27 @@ test('Electron RDP: enforce certificate Key Usage and keep the pin on ECDHE retr
       sock.once('data', request => {
         attempts++
         assert.equal(request.toString('hex'), '030000130ee000000000000100080003000000')
-        sock.write(Buffer.from('030000130ed000001234000200080002000000', 'hex'))
-        secure.emit('connection', sock)
+        const confirm = Buffer.from('030000130ed000001234000200080002000000', 'hex')
+        if (attempts > 1) confirm.writeUInt32LE(retryProtocol, 15)
+        sock.write(confirm)
+        const target = attempts > 1 && retryServer ? retryServer : secure
+        target.emit('connection', sock)
       })
     })
     server.listen(0, '127.0.0.1')
     await once(server, 'listening')
     t.after(() => server.close())
-    return { port: server.address().port, pin: new X509Certificate(cert).fingerprint256, attempts: () => attempts }
+    return { port: server.address().port, pin: new X509Certificate(cert).fingerprint256, attempts: () => attempts, secure }
   }
 
-  const enc = await serve('keyEncipherment', 'ECDHE-RSA-AES128-GCM-SHA256:AES128-GCM-SHA256')
+  const server2019 = 'ECDHE-RSA-AES256-GCM-SHA384:AES256-GCM-SHA384'
+  const enc = await serve('keyEncipherment', server2019)
   const sig = await serve('digitalSignature', 'AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256')
+  const changedCert = await serve('keyEncipherment', server2019, { retryServer: enc.secure })
+  const changedProtocol = await serve('keyEncipherment', server2019, { retryProtocol: 1 })
+  const noMatch = await serve('keyEncipherment', 'ECDHE-RSA-AES256-GCM-SHA384')
+  const unusable = await serve('dataEncipherment', server2019)
+  const modern = await serve('digitalSignature,keyEncipherment', server2019)
   await promisify(execFile)(electron, ['--input-type=module', '-e', `
     import assert from 'node:assert/strict'
     import { probeRdpCertificate, performRdpUpstreamHandshake } from ${JSON.stringify(import.meta.resolve('../desktop/rdp-proxy.mjs'))}
@@ -724,14 +733,32 @@ test('Electron RDP: enforce certificate Key Usage and keep the pin on ECDHE retr
     const opts = { host: '127.0.0.1', timeoutMs: 3000, x224Request: Buffer.from('030000130ee000000000000100080003000000', 'hex') }
     const enc = { ...opts, port: ${enc.port}, trustedFingerprint: '${enc.pin}' }
     const sig = { ...opts, port: ${sig.port}, trustedFingerprint: '${sig.pin}' }
-    for (const connect of [probeRdpCertificate, performRdpUpstreamHandshake]) {
-      await assert.rejects(connect(enc), err => {
-        assert.equal(err.code, 'ERR_SSL_KEY_USAGE_BIT_INCORRECT')
-        assert.match(err.message, /KEY_USAGE_BIT_INCORRECT/)
-        assert.match(err.message, /TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256/)
-        return true
-      })
-    }
+    // Server 2019 can select ECDHE even though the leaf only permits encryption.
+    await assert.rejects(performRdpUpstreamHandshake(enc), {
+      code: 'ERR_SSL_KEY_USAGE_BIT_INCORRECT', cipher: 'TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384',
+    })
+    const info = await probeRdpCertificate(enc)
+    assert.equal(info.fingerprint256, enc.trustedFingerprint)
+    assert.equal(info.selectedProtocol, 2)
+    assert.equal(info.tlsProtocol, 'TLSv1.2')
+    assert.equal(info.rsaKeyExchange, true)
+    const approved = { ...enc, allowRsaRetry: info.rsaKeyExchange }
+    const session = await performRdpUpstreamHandshake(approved)
+    assert.equal(session.tlsSocket.getCipher().standardName, 'TLS_RSA_WITH_AES_256_GCM_SHA384')
+    assert.equal(session.tlsSocket.getPeerCertificate().fingerprint256, info.fingerprint256)
+    assert.equal(session.x224Response.readUInt32LE(15), 2)
+    session.tlsSocket.destroy()
+    await assert.rejects(performRdpUpstreamHandshake({ ...approved, trustedFingerprint: sig.trustedFingerprint }), { tlsAlertCode: 42 })
+    await assert.rejects(performRdpUpstreamHandshake({ ...approved, trustedFingerprint: '' }), { code: 'ERR_SSL_KEY_USAGE_BIT_INCORRECT' })
+    await assert.rejects(probeRdpCertificate({ ...opts, port: ${changedCert.port} }), { tlsAlertCode: 42 })
+    await assert.rejects(probeRdpCertificate({ ...opts, port: ${changedProtocol.port} }), /安全协议发生变化/)
+    await assert.rejects(probeRdpCertificate({ ...opts, port: ${noMatch.port} }), {
+      code: 'ERR_SSL_KEY_USAGE_BIT_INCORRECT', message: /TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384.*RSA.*失败/,
+    })
+    await assert.rejects(probeRdpCertificate({ ...opts, port: ${unusable.port} }), {
+      code: 'ERR_SSL_KEY_USAGE_BIT_INCORRECT', message: /digitalSignature.*keyEncipherment/,
+    })
+    assert.equal((await probeRdpCertificate({ ...opts, port: ${modern.port} })).rsaKeyExchange, false)
     const probed = await probeRdpCertificate(sig)
     assert.equal(probed.fingerprint256, sig.trustedFingerprint)
     assert.equal(probed.selectedProtocol, 2)
@@ -740,6 +767,11 @@ test('Electron RDP: enforce certificate Key Usage and keep the pin on ECDHE retr
     tlsSocket.destroy()
     await assert.rejects(performRdpUpstreamHandshake({ ...sig, trustedFingerprint: enc.trustedFingerprint }), { tlsAlertCode: 42 })
   `], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, timeout: 15_000 })
-  assert.equal(enc.attempts(), 2, 'must never fall back from ECDHE to static RSA')
+  assert.equal(enc.attempts(), 7, 'one retry each for the probe and confirmed session, none without approval or a valid pin')
+  assert.equal(changedCert.attempts(), 2)
+  assert.equal(changedProtocol.attempts(), 2)
+  assert.equal(noMatch.attempts(), 2)
+  assert.equal(unusable.attempts(), 2, 'Key Usage must also be enforced on the second handshake')
+  assert.equal(modern.attempts(), 1)
   assert.equal(sig.attempts(), 5, 'one ECDHE retry per compatible probe and handshake, none for a bad pin')
 })

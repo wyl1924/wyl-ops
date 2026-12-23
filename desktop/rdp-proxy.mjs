@@ -367,7 +367,14 @@ function getRdpTlsCiphers() {
 
 const KEY_USAGE_ERROR = 'ERR_SSL_KEY_USAGE_BIT_INCORRECT'
 const RDP_KEY_USAGE_ERROR_CODE = 0x4001 // RDCleanPath implementation-specific code
-const ECDHE_CIPHERS = 'ECDHE-RSA-AES128-GCM-SHA256:ECDHE-RSA-AES256-GCM-SHA384'
+const ECDHE_RETRY = {
+  minVersion: 'TLSv1.2', maxVersion: 'TLSv1.3',
+  ciphers: 'ECDHE-RSA-AES128-GCM-SHA256:ECDHE-RSA-AES256-GCM-SHA384',
+}
+const RSA_RETRY = {
+  minVersion: 'TLSv1.2', maxVersion: 'TLSv1.2',
+  ciphers: 'AES256-GCM-SHA384:AES128-GCM-SHA256',
+}
 
 function tlsHandshakeError(socket, cause) {
   if (WSA_CODES[cause.code]) {
@@ -398,7 +405,7 @@ function tlsHandshakeError(socket, cause) {
   return err
 }
 
-function upgradeRdpTls(socket, host, timeoutMs, ecdheOnly) {
+function upgradeRdpTls(socket, host, timeoutMs, retryOptions) {
   return new Promise((resolve, reject) => {
     const tlsSocket = tls.connect({
       socket,
@@ -406,9 +413,9 @@ function upgradeRdpTls(socket, host, timeoutMs, ecdheOnly) {
       // user-confirmed leaf fingerprint before handing the stream to IronRDP.
       rejectUnauthorized: false,
       servername: net.isIP(host) ? undefined : host,
-      minVersion: ecdheOnly ? 'TLSv1.2' : 'TLSv1',
-      maxVersion: 'TLSv1.3',
-      ciphers: ecdheOnly ? ECDHE_CIPHERS : getRdpTlsCiphers(),
+      minVersion: retryOptions?.minVersion ?? 'TLSv1',
+      maxVersion: retryOptions?.maxVersion ?? 'TLSv1.3',
+      ciphers: retryOptions?.ciphers ?? getRdpTlsCiphers(),
     })
     const timer = setTimeout(() => {
       tlsSocket.destroy()
@@ -455,7 +462,7 @@ async function connectRdpOnce({ host, port, timeoutMs, x224Request, trustedFinge
       throw err
     }
 
-    tlsSocket = await upgradeRdpTls(tcpSocket, host, timeoutMs, Boolean(retry))
+    tlsSocket = await upgradeRdpTls(tcpSocket, host, timeoutMs, retry?.tlsOptions)
     const cert = tlsSocket.getPeerCertificate(true)
     const certChain = extractCertChain(cert)
     if (!certChain.length) throw new Error('未从 RDP 服务器获取到 X.509 证书链')
@@ -481,18 +488,26 @@ async function connectRdp(options) {
   try {
     return await connectRdpOnce(options)
   } catch (err) {
-    // A signing-only RSA certificate can work with ECDHE. Never go the other
-    // direction, relax certificate checks, or reuse a failed TLS connection.
-    if (err.code !== KEY_USAGE_ERROR || !err.cipher?.startsWith('TLS_RSA_WITH_') || !err.fingerprint) throw err
+    if (err.code !== KEY_USAGE_ERROR || !err.fingerprint || !err.selectedProtocol) throw err
+    // Server 2019 can select ECDHE-RSA with an encryption-only leaf. BoringSSL
+    // must still enforce keyEncipherment on the new connection. Only the probe
+    // and a session approved for that fingerprint can request RSA key exchange.
+    let tlsOptions
+    if (err.cipher.startsWith('TLS_RSA_WITH_')) tlsOptions = ECDHE_RETRY
+    else if (options.allowRsaRetry && err.cipher.startsWith('TLS_ECDHE_RSA_WITH_')) tlsOptions = RSA_RETRY
+    else throw err
+    const mode = tlsOptions === RSA_RETRY ? 'TLS 1.2 RSA AES-GCM' : 'ECDHE'
     try {
-      return await connectRdpOnce(options, err)
+      return await connectRdpOnce(options, {
+        tlsOptions, fingerprint: err.fingerprint, selectedProtocol: err.selectedProtocol,
+      })
     } catch (retryError) {
-      if (retryError.tlsAlertCode === 42) throw retryError
+      if (retryError.tlsAlertCode === 42 || retryError.rdpNegFailureCode) throw retryError
       if (retryError.wsaCode) {
-        retryError.message = `ECDHE 重试期间网络中断：${retryError.message}。首次握手：${err.message}`
+        retryError.message = `${mode} 重试期间网络中断：${retryError.message}。首次握手：${err.message}`
         throw retryError
       }
-      err.message += ` 使用 TLS 1.2 及以上版本重试 ECDHE 失败：${retryError.message}`
+      err.message += ` 使用 ${mode} 重试失败：${retryError.message}`
       throw err
     }
   }
@@ -512,7 +527,7 @@ export async function probeRdpCertificate({ host, port = 3389, timeoutMs = 10_00
   if (!Number.isInteger(targetPort) || targetPort < 1 || targetPort > 65535) throw new Error('无效的 RDP 端口')
 
   const { tlsSocket, cert, fingerprint, selectedProtocol } = await connectRdp({
-    host: targetHost, port: targetPort, timeoutMs, x224Request: RDP_PROBE_REQUEST,
+    host: targetHost, port: targetPort, timeoutMs, x224Request: RDP_PROBE_REQUEST, allowRsaRetry: true,
   })
   try {
     return {
@@ -527,6 +542,7 @@ export async function probeRdpCertificate({ host, port = 3389, timeoutMs = 10_00
       validTo: cert.valid_to || '',
       selectedProtocol,
       tlsProtocol: tlsSocket.getProtocol() || '',
+      rsaKeyExchange: tlsSocket.getCipher()?.standardName?.startsWith('TLS_RSA_WITH_') === true,
     }
   } finally {
     tlsSocket.end()
@@ -538,10 +554,12 @@ export async function performRdpUpstreamHandshake({
   port,
   x224Request,
   trustedFingerprint = '',
+  allowRsaRetry = false,
   timeoutMs = 15_000,
 }) {
   const { x224Response, certChain, tlsSocket, serverAddr } = await connectRdp({
     host, port, timeoutMs, x224Request, trustedFingerprint,
+    allowRsaRetry: allowRsaRetry === true && Boolean(trustedFingerprint),
   })
   return { x224Response, certChain, tlsSocket, serverAddr }
 }
@@ -811,6 +829,7 @@ export function createLocalRdpProxyServer() {
           port: ticket.port,
           x224Request: parsed.x224ConnectionRequest,
           trustedFingerprint: ticket.trustedFingerprint,
+          allowRsaRetry: ticket.allowRsaRetry,
           timeoutMs: ticket.timeoutMs || 15_000,
         })
         if (cleanedUp) {
@@ -864,7 +883,7 @@ export function createLocalRdpProxyServer() {
     return { port: listenPort }
   }
 
-  async function issueTicket({ host, port = 3389, trustedFingerprint = '', timeoutMs = 15_000, onCleanup = null }) {
+  async function issueTicket({ host, port = 3389, trustedFingerprint = '', allowRsaRetry = false, timeoutMs = 15_000, onCleanup = null }) {
     const { port: p } = await ensureStarted()
     const sessionId = randomUUID()
     const authToken = randomBytes(24).toString('hex')
@@ -873,6 +892,7 @@ export function createLocalRdpProxyServer() {
       host: String(host).trim(),
       port: Number(port) || 3389,
       trustedFingerprint: String(trustedFingerprint || ''),
+      allowRsaRetry: allowRsaRetry === true,
       timeoutMs,
       expiresAt: Date.now() + 60_000,
       onCleanup,

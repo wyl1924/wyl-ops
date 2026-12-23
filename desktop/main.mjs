@@ -1026,6 +1026,7 @@ async function handleInvoke(method, params = {}) {
           host: effectiveHost,
           port: effectivePort,
           trustedFingerprint: String(params.trustedFingerprint || ''),
+          allowRsaRetry: params.allowRsaRetry === true,
           timeoutMs: Number(params.timeoutMs) || 15_000,
           onCleanup: cleanupGateway,
         })

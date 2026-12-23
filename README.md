@@ -14,14 +14,14 @@
 
 | 电脑或手机 | 下载安装包 | 安装方法 |
 | --- | --- | --- |
-| Windows 10 / 11，64 位 Intel 或 AMD | [Windows 安装程序](https://github.com/wyl1924/wyl-ops/releases/download/v0.1.1/WYL-Ops-0.1.1-windows-x64.exe) | 双击 EXE，按提示选择安装目录。连接 SSH 需要系统的 OpenSSH 客户端 |
-| Mac，Apple 芯片（M 系列） | [Mac 版 DMG](https://github.com/wyl1924/wyl-ops/releases/download/v0.1.1/WYL-Ops-0.1.1-mac-arm64.dmg) | macOS 13 及以上。打开 DMG，把 WYL Ops 拖进「应用程序」 |
-| Mac，Intel 处理器 | [Intel Mac 版 DMG](https://github.com/wyl1924/wyl-ops/releases/download/v0.1.1/WYL-Ops-0.1.1-mac-x64.dmg) | macOS 13 及以上。打开 DMG，把 WYL Ops 拖进「应用程序」 |
-| Android 8.0 及以上 | [安卓版 APK](https://github.com/wyl1924/wyl-ops/releases/download/v0.1.1/WYL-Ops-0.1.1-android.apk) | 在手机上打开 APK 安装。如果提示更新 Android System WebView，请先更新 |
+| Windows 10 / 11，64 位 Intel 或 AMD | [Windows 安装程序](https://github.com/wyl1924/wyl-ops/releases/download/v0.1.2/WYL-Ops-0.1.2-windows-x64.exe) | 双击 EXE，按提示选择安装目录。连接 SSH 需要系统的 OpenSSH 客户端 |
+| Mac，Apple 芯片（M 系列） | [Mac 版 DMG](https://github.com/wyl1924/wyl-ops/releases/download/v0.1.2/WYL-Ops-0.1.2-mac-arm64.dmg) | macOS 13 及以上。打开 DMG，把 WYL Ops 拖进「应用程序」 |
+| Mac，Intel 处理器 | [Intel Mac 版 DMG](https://github.com/wyl1924/wyl-ops/releases/download/v0.1.2/WYL-Ops-0.1.2-mac-x64.dmg) | macOS 13 及以上。打开 DMG，把 WYL Ops 拖进「应用程序」 |
+| Android 8.0 及以上 | [安卓版 APK](https://github.com/wyl1924/wyl-ops/releases/download/v0.1.2/WYL-Ops-0.1.2-android.apk) | 在手机上打开 APK 安装。如果提示更新 Android System WebView，请先更新 |
 
 Mac 上点左上角的苹果菜单，打开「关于本机」，就能看到芯片或处理器型号。
 
-[0.1.1 发布说明](https://github.com/wyl1924/wyl-ops/releases/tag/v0.1.1) · [下载 SHA-256 校验值](https://github.com/wyl1924/wyl-ops/releases/download/v0.1.1/SHA256SUMS.txt)
+[0.1.2 发布说明](https://github.com/wyl1924/wyl-ops/releases/tag/v0.1.2) · [下载 SHA-256 校验值](https://github.com/wyl1924/wyl-ops/releases/download/v0.1.2/SHA256SUMS.txt)
 
 Mac 版仅做了本地签名，未经 Apple 公证。Windows 版没有代码签名证书。首次打开时系统可能会提示无法验证开发者。
 
@@ -51,6 +51,8 @@ Mac 版仅做了本地签名，未经 Apple 公证。Windows 版没有代码签�
 | 凭据与偏好设置 | 核对主机指纹，可选在本机加密保存凭据。支持深浅主题、五套终端配色和快捷键冲突检查 |
 
 ## Windows 远程桌面
+
+部分 Windows Server 2019 主机的证书只允许密钥加密，服务器却选择了要求数字签名的 ECDHE 套件。桌面端和 Android 客户端在确认密钥用途冲突后，会尝试用 TLS 1.2 和 RSA AES-GCM 重新探测一次。看到 RSA 提示时，请先向管理员核对 SHA-256 指纹，再决定是否在当前标签页连接。RSA 密钥交换不具备[前向保密性](https://www.rfc-editor.org/rfc/rfc9325.html#section-4.1)。如果服务器禁用了这些套件，建议为 RDP 绑定支持数字签名和服务器身份验证的证书。无需关闭 NLA。
 
 连接中断后，客户端会等网络恢复再重试。默认最多重连 3 次，可在「偏好设置」中调整或关闭。遇到身份验证失败或证书指纹变化时，客户端会停止重连。
 
@@ -234,7 +236,7 @@ iOS 和鸿蒙目前提供开发构建。未签名的 IPA 和 HAP 需要开发者
 
 - **Android** 需要 JDK 17 和 Android SDK 35。Windows 下把表中的 `./android/gradlew` 换成 `android\gradlew.bat`。
 - **iOS** 在 Mac 上安装完整的 Xcode 后，可以运行上面的脚本构建模拟器版。也可以在 GitHub Actions 手动运行 [Package iOS](.github/workflows/package-ios.yml)，获得 Apple 芯片 Mac 使用的模拟器包、未签名 IPA 和 Xcode 归档。真机调试时，用 Xcode 打开 `ios/WylOps.xcodeproj` 并配置签名。
-- **鸿蒙 HarmonyOS NEXT** 用 Mac 版 Command Line Tools 6.1.1.280 和 JDK 17 构建。将 `HARMONY_CLI` 指向解压后的 `command-line-tools` 目录。第一次运行时，[原生依赖脚本](harmonyos/scripts/build-native-deps.sh) 会下载并校验 OpenSSL 和 libssh2，再分别编译 ARM64 和 x86_64 两套库。两个 HAP 都包含这两种架构，默认保存在 `release/mobile-0.1.1/`。
+- **鸿蒙 HarmonyOS NEXT** 用 Mac 版 Command Line Tools 6.1.1.280 和 JDK 17 构建。将 `HARMONY_CLI` 指向解压后的 `command-line-tools` 目录。第一次运行时，[原生依赖脚本](harmonyos/scripts/build-native-deps.sh) 会下载并校验 OpenSSL 和 libssh2，再分别编译 ARM64 和 x86_64 两套库。两个 HAP 都包含这两种架构，默认保存在 `release/mobile-0.1.2/`。
 
 在 Mac 上，[Xcode 安装脚本](scripts/install-xcode-to-wyl.sh) 会先查找已有的 Xcode，找不到时调用 `xcodes` 安装，然后构建模拟器版。[DevEco Studio 安装脚本](scripts/install-deveco-from-archive.sh) 接收本地 DMG 或 ZIP 文件路径，安装后开始构建鸿蒙版。要把工具装在其他磁盘上，先设置 `WYL_INSTALL_ROOT`。
 

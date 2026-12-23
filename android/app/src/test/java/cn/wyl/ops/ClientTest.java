@@ -319,6 +319,14 @@ public class ClientTest implements HostKeys.Store, Client.Files {
     }
 
     @Test(timeout = 20000) public void rdpProxyHandshakeCertPinAndSshGatewayRelay() throws Exception {
+        rdpGatewayRelay(false);
+    }
+
+    @Test(timeout = 20000) public void rdpServer2019EncryptionOnlyLeaf() throws Exception {
+        rdpGatewayRelay(true);
+    }
+
+    private void rdpGatewayRelay(boolean encryptionOnly) throws Exception {
         // 1. Generate ephemeral PKCS12 self-signed cert for loopback mock RDP TLS server
         java.io.File tmpDir = java.nio.file.Files.createTempDirectory("wyl-android-rdp-").toFile();
         java.io.File ksFile = new java.io.File(tmpDir, "rdp.p12");
@@ -328,7 +336,8 @@ public class ClientTest implements HostKeys.Store, Client.Files {
                     "-genkeypair", "-alias", "rdp", "-keyalg", "RSA", "-keysize", "2048",
                     "-storetype", "PKCS12", "-keystore", ksFile.getAbsolutePath(),
                     "-storepass", "changeit", "-keypass", "changeit",
-                    "-dname", "CN=android-rdp-lab.local", "-validity", "30"
+                    "-dname", "CN=android-rdp-lab.local", "-validity", "30",
+                    "-ext", encryptionOnly ? "KU:critical=keyEncipherment" : "EKU=serverAuth"
             ).redirectErrorStream(true).start();
             assertEquals("keytool exit 0", 0, p.waitFor());
 
@@ -344,10 +353,14 @@ public class ClientTest implements HostKeys.Store, Client.Files {
 
             try (ServerSocket mockRdp = new ServerSocket(0, 8, InetAddress.getByName(HOST))) {
                 int rdpPort = mockRdp.getLocalPort();
+                AtomicInteger attempts = new AtomicInteger();
+                AtomicInteger changeProtocolAt = new AtomicInteger(-1);
+                AtomicInteger ecdheOnlyAt = new AtomicInteger(-1);
                 Thread rdpLoop = new Thread(() -> {
                     while (!mockRdp.isClosed()) {
                         try {
                             Socket raw = mockRdp.accept();
+                            int attempt = attempts.incrementAndGet();
                             new Thread(() -> {
                                 try {
                                     raw.setSoTimeout(5000);
@@ -364,11 +377,24 @@ public class ClientTest implements HostKeys.Store, Client.Files {
                                             0x0e, (byte) 0xd0, 0x00, 0x00, 0x12, 0x34, 0x00,
                                             0x02, 0x00, 0x08, 0x00, 0x02, 0x00, 0x00, 0x00
                                     };
+                                    if (attempt == changeProtocolAt.get()) cc[15] = 1;
                                     raw.getOutputStream().write(cc);
                                     raw.getOutputStream().flush();
                                     try (javax.net.ssl.SSLSocket ssl = (javax.net.ssl.SSLSocket) srvSsl.getSocketFactory()
                                             .createSocket(raw, HOST, rdpPort, true)) {
                                         ssl.setUseClientMode(false);
+                                        if (encryptionOnly) {
+                                            ssl.setEnabledProtocols(new String[]{"TLSv1.2"});
+                                            ssl.setEnabledCipherSuites(new String[]{
+                                                    "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",
+                                                    "TLS_RSA_WITH_AES_256_GCM_SHA384"});
+                                            if (attempt == ecdheOnlyAt.get()) {
+                                                ssl.setEnabledCipherSuites(new String[]{"TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384"});
+                                            }
+                                            javax.net.ssl.SSLParameters params = ssl.getSSLParameters();
+                                            params.setUseCipherSuitesOrder(true);
+                                            ssl.setSSLParameters(params);
+                                        }
                                         ssl.startHandshake();
                                         byte[] buf = new byte[1024];
                                         int n = ssl.getInputStream().read(buf);
@@ -402,6 +428,9 @@ public class ClientTest implements HostKeys.Store, Client.Files {
                 assertTrue("valid SHA-256 fingerprint", fp.matches("^[0-9A-F]{2}(:[0-9A-F]{2}){31}$"));
                 assertTrue("subject matches", certInfo.getString("subject").contains("android-rdp-lab.local"));
                 assertTrue("via SSH gateway flag", certInfo.getBoolean("viaSshGateway"));
+                assertEquals(2, certInfo.getInt("selectedProtocol"));
+                assertEquals(encryptionOnly, certInfo.getBoolean("rsaKeyExchange"));
+                assertEquals(encryptionOnly ? 2 : 1, attempts.get());
 
                 // 3. Create authenticated RDP proxy session via SSH gateway & verify WebSocket RDCleanPath + TLS echo
                 JSONObject ticket = (JSONObject) client.invoke("rdpCreateProxySession",
@@ -409,7 +438,8 @@ public class ClientTest implements HostKeys.Store, Client.Files {
                                 .put("host", HOST)
                                 .put("port", rdpPort)
                                 .put("sshSessionId", sshSid)
-                                .put("trustedFingerprint", fp),
+                                .put("trustedFingerprint", fp)
+                                .put("allowRsaRetry", certInfo.getBoolean("rsaKeyExchange")),
                         events::add);
                 String proxyUrl = ticket.getString("proxyUrl");
                 String authToken = ticket.getString("authToken");
@@ -513,9 +543,22 @@ public class ClientTest implements HostKeys.Store, Client.Files {
                         echoedBuf.write(ws.getInputStream().readNBytes(eLen));
                     }
                     assertEquals(expectedEcho, echoedBuf.toString(UTF_8));
+                    assertEquals(encryptionOnly ? 4 : 2, attempts.get());
                 }
 
                 client.invoke("rdpCloseProxySession", new JSONObject().put("sessionId", ticket.getString("sessionId")), events::add);
+                if (encryptionOnly) {
+                    changeProtocolAt.set(attempts.get() + 2);
+                    assertThrows(java.net.ProtocolException.class,
+                            () -> RdpProxyServer.probeCertificate(HOST, rdpPort, 3000));
+                    assertEquals(changeProtocolAt.get(), attempts.get());
+
+                    ecdheOnlyAt.set(attempts.get() + 2);
+                    Exception err = assertThrows(java.security.cert.CertificateException.class,
+                            () -> RdpProxyServer.probeCertificate(HOST, rdpPort, 3000));
+                    assertTrue(err.getMessage().contains("KEY_USAGE_BIT_INCORRECT"));
+                    assertEquals(ecdheOnlyAt.get(), attempts.get());
+                }
                 client.invoke("close", new JSONObject().put("session", sshSid), events::add);
             }
         } finally {

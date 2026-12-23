@@ -136,7 +136,8 @@ final class Client implements AutoCloseable {
                 };
             }
             try {
-                return rdpProxy.issueTicket(effHost, effPort, trustedFp, timeoutMs, cleanupGw)
+                boolean allowRsaRetry = Boolean.TRUE.equals(params.opt("allowRsaRetry"));
+                return rdpProxy.issueTicket(effHost, effPort, trustedFp, allowRsaRetry, timeoutMs, cleanupGw)
                         .put("resolvedSecret", resolvedSecret)
                         .put("viaSshGateway", !sshSessionId.isEmpty());
             } catch (Exception e) {

@@ -41,20 +41,7 @@ import type { HostGroup, HostProfile, SessionTab, TunnelRule, TunnelRuntime } fr
 import { CopyButton, Dot, Notice, Tag } from '../components/UiPrimitives.tsx'
 import { bridge } from '../platform/bridge.ts'
 
-interface RdpCertInfo {
-  host: string
-  port: number
-  authorized: boolean
-  authError: string
-  fingerprint256: string
-  subject: string
-  issuer: string
-  validFrom: string
-  validTo: string
-  selectedProtocol?: number
-  tlsProtocol?: string
-  viaSshGateway?: boolean
-}
+type RdpCertInfo = Awaited<ReturnType<typeof bridge.rdpProbeCert>>
 
 interface RemoteClipboardFile {
   index: number
@@ -316,6 +303,7 @@ export function RdpView({
         secret: secretToUse,
         useSavedSecret: useSaved,
         trustedFingerprint: fingerprintToPin,
+        allowRsaRetry: certInfo?.rsaKeyExchange === true && certInfo.fingerprint256 === fingerprintToPin,
         sshSessionId: gatewayInfo.sshSessionId || undefined,
         timeoutMs: 15_000,
       })
@@ -629,6 +617,7 @@ export function RdpView({
     profile,
     demoMode,
     gatewayInfo,
+    certInfo,
     resolutionPreset,
     legacyGraphicsMode,
     tab.tabId,
@@ -1482,7 +1471,7 @@ export function RdpView({
           {/* Phase Overlay: Per-Tab Certificate Fingerprint Verification (R22 / L06) */}
           {phase === 'cert_confirm' && certInfo && (
             <div className="rdp-overlay">
-              <div className="card stack" style={{ maxWidth: 560, width: '94%' }}>
+              <div className="card stack" style={{ maxWidth: 560, width: '94%', marginBlock: 'auto' }}>
                 <div className="between">
                   <div className="row" style={{ gap: 8 }}>
                     <ShieldCheck size={18} className="amber" />
@@ -1499,6 +1488,11 @@ export function RdpView({
                   <div className="pair-row"><span className="dim">颁发者 (Issuer)</span><span className="mono">{certInfo.issuer}</span></div>
                   <div className="pair-row"><span className="dim">有效期</span><span className="mono">{certInfo.validFrom || '—'} → {certInfo.validTo || '—'}</span></div>
                 </div>
+                {certInfo.rsaKeyExchange && (
+                  <Notice tone="amber">
+                    此服务器使用 RSA 密钥交换。连接仍经 TLS 加密，但不具备前向保密性。请核对下方指纹后再连接。
+                  </Notice>
+                )}
                 {certInfo.tlsProtocol && /^(TLSv1|TLSv1\.0|TLSv1\.1)$/i.test(certInfo.tlsProtocol) && (
                   <Notice tone="blue">
                     检测到旧版安全协议（{certInfo.tlsProtocol}，常见于 Windows Server 2008 R2 / Windows 7），已自动启用 32 位无损兼容图形模式。
@@ -1515,7 +1509,9 @@ export function RdpView({
                 </div>
                 <label className="checkbox-label">
                   <input type="checkbox" checked={certAck} onChange={e => setCertAck(e.target.checked)} />
-                  我已核对服务器地址与证书 SHA-256 指纹，信任并在当前标签页连接 Windows 桌面
+                  {certInfo.rsaKeyExchange
+                    ? '我已核对地址和 SHA-256 指纹，同意在当前标签页使用 RSA 密钥交换'
+                    : '我已核对服务器地址与证书 SHA-256 指纹，信任并在当前标签页连接 Windows 桌面'}
                 </label>
                 <div className="row" style={{ justifyContent: 'flex-end', gap: 8 }}>
                   <button type="button" className="btn" onClick={() => onCloseTab(tab)}>取消并关闭</button>

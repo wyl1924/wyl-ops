@@ -10,12 +10,15 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.ProtocolException;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.security.cert.Certificate;
+import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -34,9 +37,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import javax.net.ssl.SNIHostName;
 import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLException;
 import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLSocket;
-import javax.net.ssl.SSLSocketFactory;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.X509TrustManager;
 
@@ -84,16 +87,18 @@ final class RdpProxyServer implements AutoCloseable {
         final String host;
         final int port;
         final String trustedFingerprint;
+        final boolean allowRsaRetry;
         final int timeoutMs;
         final long expiresAtMs;
         final Runnable onCleanup;
         final AtomicBoolean cleaned = new AtomicBoolean(false);
 
-        Ticket(String sessionId, String host, int port, String trustedFingerprint, int timeoutMs, Runnable onCleanup) {
+        Ticket(String sessionId, String host, int port, String trustedFingerprint, boolean allowRsaRetry, int timeoutMs, Runnable onCleanup) {
             this.sessionId = sessionId;
             this.host = host;
             this.port = port;
             this.trustedFingerprint = trustedFingerprint;
+            this.allowRsaRetry = allowRsaRetry && !trustedFingerprint.isEmpty();
             this.timeoutMs = timeoutMs;
             this.expiresAtMs = System.currentTimeMillis() + 60_000L;
             this.onCleanup = onCleanup;
@@ -295,18 +300,77 @@ final class RdpProxyServer implements AutoCloseable {
         return host.matches("^[0-9.]+$") || host.contains(":");
     }
 
-    private static SSLSocketFactory trustAllSslSocketFactory() throws Exception {
-        SSLContext ctx = SSLContext.getInstance("TLS");
-        ctx.init(null, new TrustManager[]{new X509TrustManager() {
-            @Override public void checkClientTrusted(X509Certificate[] chain, String authType) {}
-            @Override public void checkServerTrusted(X509Certificate[] chain, String authType) {}
-            @Override public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
-        }}, randomOrDefault());
-        return ctx.getSocketFactory();
+    private enum Retry { RSA, ECDHE }
+
+    private static final class PinMismatch extends CertificateException {
+        PinMismatch() { super("RDP 服务器证书 SHA-256 指纹已变更，已中止连接，请重新核对服务器证书"); }
     }
 
-    private static SecureRandom randomOrDefault() {
-        return new SecureRandom();
+    private static final class UsageMismatch extends CertificateException {
+        final String fingerprint;
+        final Retry retry;
+
+        UsageMismatch(String message, String fingerprint, Retry retry) {
+            super("RDP TLS 握手失败：KEY_USAGE_BIT_INCORRECT，" + message);
+            this.fingerprint = fingerprint;
+            this.retry = retry;
+        }
+    }
+
+    // RDP often uses self-signed leaves. Check the pin and Key Usage inside the
+    // handshake, while Conscrypt still exposes the leaf and key exchange type.
+    private static final class RdpTrustManager implements X509TrustManager {
+        final String pin;
+        final boolean allowRsa;
+        CertificateException failure;
+
+        RdpTrustManager(String pin, boolean allowRsa) {
+            this.pin = pin;
+            this.allowRsa = allowRsa;
+        }
+
+        @Override public void checkClientTrusted(X509Certificate[] chain, String authType) throws CertificateException {
+            throw new CertificateException("RDP 代理只验证服务器证书");
+        }
+        @Override public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
+
+        @Override public void checkServerTrusted(X509Certificate[] chain, String authType) throws CertificateException {
+            try {
+                if (chain == null || chain.length == 0) throw new CertificateException("未获取到 RDP 服务器证书");
+                verifyLeaf(chain[0], authType);
+            } catch (CertificateException e) {
+                failure = e; // Android TLS providers may wrap or discard the cause.
+                throw e;
+            }
+        }
+
+        void verifyLeaf(X509Certificate leaf, String authType) throws CertificateException {
+            String fingerprint;
+            try {
+                fingerprint = sha256ColonHex(leaf.getEncoded());
+            } catch (Exception e) {
+                throw new CertificateException("无法读取 RDP 证书指纹", e);
+            }
+            if (!pin.isEmpty() && !normalizeFp(fingerprint).equals(normalizeFp(pin))) throw new PinMismatch();
+            boolean rsa = "RSA".equals(authType);
+            boolean[] usage = leaf.getKeyUsage();
+            if (usage != null) {
+                boolean canSign = usage.length > 0 && usage[0];
+                boolean canEncrypt = usage.length > 2 && usage[2];
+                if (rsa ? !canEncrypt : !canSign) {
+                    Retry retry = null;
+                    if ("RSA".equalsIgnoreCase(leaf.getPublicKey().getAlgorithm())) {
+                        if (rsa && canSign) retry = Retry.ECDHE;
+                        if ("ECDHE_RSA".equals(authType) && canEncrypt && allowRsa) retry = Retry.RSA;
+                    }
+                    throw new UsageMismatch("远程桌面证书不允许 " + authType + " 所需的 "
+                            + (rsa ? "keyEncipherment" : "digitalSignature"), fingerprint, retry);
+                }
+            }
+            if (rsa && !allowRsa) {
+                throw new UsageMismatch("请先核对证书指纹并确认使用 RSA 密钥交换", fingerprint, null);
+            }
+        }
     }
 
     private static void readExact(InputStream in, byte[] dst, int off, int len) throws IOException {
@@ -321,9 +385,9 @@ final class RdpProxyServer implements AutoCloseable {
     private static byte[] readTpktFrame(InputStream in) throws IOException {
         byte[] hdr = new byte[4];
         readExact(in, hdr, 0, 4);
-        if ((hdr[0] & 0xff) != 0x03) throw new IOException("目标端口未返回合法的 RDP TPKT 报文头");
+        if ((hdr[0] & 0xff) != 0x03) throw new ProtocolException("目标端口未返回合法的 RDP TPKT 报文头");
         int totalLen = ((hdr[2] & 0xff) << 8) | (hdr[3] & 0xff);
-        if (totalLen < 7 || totalLen > 4096) throw new IOException("非法的 RDP TPKT 报文长度：" + totalLen);
+        if (totalLen < 7 || totalLen > 4096) throw new ProtocolException("非法的 RDP TPKT 报文长度：" + totalLen);
         byte[] pkt = new byte[totalLen];
         System.arraycopy(hdr, 0, pkt, 0, 4);
         readExact(in, pkt, 4, totalLen - 4);
@@ -332,7 +396,7 @@ final class RdpProxyServer implements AutoCloseable {
 
     private static int checkX224Negotiation(byte[] pkt) throws IOException {
         if (pkt.length < 11 || (pkt[5] & 0xff) != 0xd0) {
-            throw new IOException("目标端口未返回有效的 RDP X.224 确认报文");
+            throw new ProtocolException("目标端口未返回有效的 RDP X.224 确认报文");
         }
         if (pkt.length >= 19) {
             int negType = pkt[11] & 0xff;
@@ -341,34 +405,99 @@ final class RdpProxyServer implements AutoCloseable {
                     | ((pkt[17] & 0xff) << 16)
                     | ((pkt[18] & 0xff) << 24);
             if (negType == 0x03) {
-                throw new IOException("RDP 安全协商失败（错误码 0x" + Integer.toHexString(val) + "）");
+                throw new ProtocolException("RDP 安全协商失败（错误码 0x" + Integer.toHexString(val) + "）");
             }
             if (negType == 0x02) return val;
         }
         return 0;
     }
 
-    private static SSLSocket upgradeToTls(Socket raw, String host, int port, int timeoutMs) throws Exception {
-        SSLSocketFactory factory = trustAllSslSocketFactory();
-        SSLSocket ssl = (SSLSocket) factory.createSocket(raw, host, port, true);
+    private static void configureTls(SSLSocket ssl, String host, int timeoutMs, Retry retry) throws IOException {
         ssl.setUseClientMode(true);
         ssl.setSoTimeout(timeoutMs);
-        // Enable TLS 1.0–1.3 when supported by the runtime so legacy Windows 7 / Server 2008 R2 / 2012 RDP servers work seamlessly.
-        List<String> supported = Arrays.asList(ssl.getSupportedProtocols());
-        List<String> desired = new ArrayList<>();
-        for (String p : new String[]{"TLSv1.3", "TLSv1.2", "TLSv1.1", "TLSv1"}) {
-            if (supported.contains(p)) desired.add(p);
-        }
-        if (!desired.isEmpty()) {
-            ssl.setEnabledProtocols(desired.toArray(new String[0]));
+        if (retry == null) {
+            // Preserve the existing protocol range for older Windows RDP servers.
+            List<String> protocols = new ArrayList<>(Arrays.asList("TLSv1.3", "TLSv1.2", "TLSv1.1", "TLSv1"));
+            protocols.retainAll(Arrays.asList(ssl.getSupportedProtocols()));
+            if (!protocols.isEmpty()) ssl.setEnabledProtocols(protocols.toArray(new String[0]));
+        } else {
+            String prefix = retry == Retry.RSA ? "TLS_RSA_WITH_" : "TLS_ECDHE_RSA_WITH_";
+            List<String> suites = new ArrayList<>(Arrays.asList(
+                    prefix + "AES_256_GCM_SHA384", prefix + "AES_128_GCM_SHA256"));
+            suites.retainAll(Arrays.asList(ssl.getSupportedCipherSuites()));
+            if (suites.isEmpty()) throw new SSLException("系统不支持 " + retry + " AES-GCM 套件");
+            ssl.setEnabledProtocols(new String[]{"TLSv1.2"});
+            ssl.setEnabledCipherSuites(suites.toArray(new String[0]));
         }
         if (!isIpLiteral(host)) {
             SSLParameters params = ssl.getSSLParameters();
             params.setServerNames(Collections.singletonList(new SNIHostName(host)));
             ssl.setSSLParameters(params);
         }
-        ssl.startHandshake();
-        return ssl;
+    }
+
+    private static final class Upstream {
+        final SSLSocket ssl;
+        final byte[] response;
+        final int selectedProtocol;
+
+        Upstream(SSLSocket ssl, byte[] response, int selectedProtocol) {
+            this.ssl = ssl;
+            this.response = response;
+            this.selectedProtocol = selectedProtocol;
+        }
+    }
+
+    private static Upstream connectRdp(String host, int port, int timeout, byte[] request,
+                                       String pin, boolean allowRsa) throws Exception {
+        Retry retry = null;
+        int protocol = 0;
+        while (true) {
+            Socket raw = new Socket();
+            SSLSocket ssl = null;
+            boolean connected = false;
+            try {
+                raw.connect(new InetSocketAddress(host, port), timeout);
+                raw.setTcpNoDelay(true);
+                raw.setSoTimeout(timeout);
+                raw.getOutputStream().write(request);
+                raw.getOutputStream().flush();
+                byte[] response = readTpktFrame(raw.getInputStream());
+                int selected = checkX224Negotiation(response);
+                if (selected == 0) throw new ProtocolException("目标 RDP 服务器未启用 TLS/NLA 安全层");
+                if (retry != null && selected != protocol) throw new ProtocolException("RDP 重试时服务器选择的安全协议发生变化，已中止连接");
+                protocol = selected;
+
+                RdpTrustManager trust = new RdpTrustManager(pin, allowRsa);
+                SSLContext ctx = SSLContext.getInstance("TLS");
+                ctx.init(null, new TrustManager[]{trust}, null);
+                ssl = (SSLSocket) ctx.getSocketFactory().createSocket(raw, host, port, true);
+                configureTls(ssl, host, timeout, retry);
+                try {
+                    ssl.startHandshake();
+                } catch (IOException e) {
+                    if (trust.failure != null) throw trust.failure;
+                    throw e;
+                }
+                connected = true;
+                return new Upstream(ssl, response, selected);
+            } catch (UsageMismatch e) {
+                if (retry != null || e.retry == null) throw e;
+                // A second connection must repeat the same X.224 exchange and
+                // present the exact leaf checked on the first attempt.
+                retry = e.retry;
+                pin = e.fingerprint;
+            } catch (SSLException | IllegalArgumentException e) {
+                if (retry == null) throw e;
+                String mode = retry == Retry.RSA ? "TLS 1.2 RSA AES-GCM" : "ECDHE";
+                throw new UsageMismatch(mode + " 重试失败：" + e.getMessage(), pin, null);
+            } finally {
+                if (!connected) {
+                    if (ssl != null) try { ssl.close(); } catch (IOException ignored) {}
+                    try { raw.close(); } catch (IOException ignored) {}
+                }
+            }
+        }
     }
 
     static JSONObject probeCertificate(String host, int port, int timeoutMs) throws Exception {
@@ -377,45 +506,31 @@ final class RdpProxyServer implements AutoCloseable {
         if (port < 1 || port > 65535) throw new IOException("无效的 RDP 端口");
         int timeout = Math.max(2000, Math.min(30_000, timeoutMs));
 
-        Socket raw = new Socket();
-        try {
-            raw.connect(new InetSocketAddress(cleanHost, port), timeout);
-            raw.setTcpNoDelay(true);
-            raw.setSoTimeout(timeout);
-            byte[] x224Req = new byte[]{
-                    0x03, 0x00, 0x00, 0x13,
-                    0x0e, (byte) 0xe0, 0x00, 0x00, 0x00, 0x00, 0x00,
-                    0x01, 0x00, 0x08, 0x00, 0x03, 0x00, 0x00, 0x00
-            };
-            raw.getOutputStream().write(x224Req);
-            raw.getOutputStream().flush();
-            byte[] x224Resp = readTpktFrame(raw.getInputStream());
-            int selectedProtocol = checkX224Negotiation(x224Resp);
-            if (selectedProtocol == 0) {
-                throw new IOException("目标 RDP 服务器未启用 TLS/NLA 安全层");
-            }
-            try (SSLSocket ssl = upgradeToTls(raw, cleanHost, port, timeout)) {
-                Certificate[] chain = ssl.getSession().getPeerCertificates();
-                if (chain == null || chain.length == 0) throw new IOException("未获取到 RDP 服务器证书");
-                X509Certificate leaf = (X509Certificate) chain[0];
-                SimpleDateFormat iso = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.ROOT);
-                iso.setTimeZone(TimeZone.getTimeZone("UTC"));
-                return new JSONObject()
-                        .put("host", cleanHost)
-                        .put("port", port)
-                        .put("authorized", false)
-                        .put("authError", "自签名或内部证书（请核对 SHA-256 指纹）")
-                        .put("fingerprint256", sha256ColonHex(leaf.getEncoded()))
-                        .put("subject", leaf.getSubjectX500Principal().getName())
-                        .put("issuer", leaf.getIssuerX500Principal().getName())
-                        .put("validFrom", iso.format(leaf.getNotBefore()))
-                        .put("validTo", iso.format(leaf.getNotAfter()))
-                        .put("selectedProtocol", selectedProtocol)
-                        .put("tlsProtocol", ssl.getSession().getProtocol());
-            }
-        } catch (Exception e) {
-            try { raw.close(); } catch (IOException ignored) {}
-            throw e;
+        byte[] x224Req = new byte[]{
+                0x03, 0x00, 0x00, 0x13,
+                0x0e, (byte) 0xe0, 0x00, 0x00, 0x00, 0x00, 0x00,
+                0x01, 0x00, 0x08, 0x00, 0x03, 0x00, 0x00, 0x00
+        };
+        Upstream upstream = connectRdp(cleanHost, port, timeout, x224Req, "", true);
+        try (SSLSocket ssl = upstream.ssl) {
+            Certificate[] chain = ssl.getSession().getPeerCertificates();
+            if (chain == null || chain.length == 0) throw new IOException("未获取到 RDP 服务器证书");
+            X509Certificate leaf = (X509Certificate) chain[0];
+            SimpleDateFormat iso = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.ROOT);
+            iso.setTimeZone(TimeZone.getTimeZone("UTC"));
+            return new JSONObject()
+                    .put("host", cleanHost)
+                    .put("port", port)
+                    .put("authorized", false)
+                    .put("authError", "自签名或内部证书（请核对 SHA-256 指纹）")
+                    .put("fingerprint256", sha256ColonHex(leaf.getEncoded()))
+                    .put("subject", leaf.getSubjectX500Principal().getName())
+                    .put("issuer", leaf.getIssuerX500Principal().getName())
+                    .put("validFrom", iso.format(leaf.getNotBefore()))
+                    .put("validTo", iso.format(leaf.getNotAfter()))
+                    .put("selectedProtocol", upstream.selectedProtocol)
+                    .put("tlsProtocol", ssl.getSession().getProtocol())
+                    .put("rsaKeyExchange", ssl.getSession().getCipherSuite().startsWith("TLS_RSA_WITH_"));
         }
     }
 
@@ -444,7 +559,7 @@ final class RdpProxyServer implements AutoCloseable {
         return listenPort;
     }
 
-    JSONObject issueTicket(String host, int port, String trustedFingerprint, int timeoutMs, Runnable onCleanup) throws Exception {
+    JSONObject issueTicket(String host, int port, String trustedFingerprint, boolean allowRsaRetry, int timeoutMs, Runnable onCleanup) throws Exception {
         int localPort = ensureStarted();
         String sessionId = UUID.randomUUID().toString();
         byte[] rawToken = new byte[24];
@@ -454,7 +569,7 @@ final class RdpProxyServer implements AutoCloseable {
         String authToken = tok.toString();
 
         Ticket ticket = new Ticket(sessionId, host.trim(), port, trustedFingerprint == null ? "" : trustedFingerprint,
-                Math.max(3000, Math.min(30_000, timeoutMs)), onCleanup);
+                allowRsaRetry, Math.max(3000, Math.min(30_000, timeoutMs)), onCleanup);
         tickets.put(authToken, ticket);
         activeSessions.put(sessionId, () -> {
             tickets.remove(authToken);
@@ -589,7 +704,6 @@ final class RdpProxyServer implements AutoCloseable {
 
     private void handleClient(Socket wsSocket) {
         Ticket boundTicket = null;
-        Socket rawRdp = null;
         SSLSocket sslRdp = null;
         AtomicBoolean tornDown = new AtomicBoolean(false);
 
@@ -639,24 +753,26 @@ final class RdpProxyServer implements AutoCloseable {
             }
 
             final Ticket finalTicket = boundTicket;
-            rawRdp = new Socket();
-            rawRdp.connect(new InetSocketAddress(finalTicket.host, finalTicket.port), finalTicket.timeoutMs);
-            rawRdp.setTcpNoDelay(true);
-            rawRdp.setSoTimeout(finalTicket.timeoutMs);
-
-            String resolvedIp = rawRdp.getInetAddress() != null ? rawRdp.getInetAddress().getHostAddress() : finalTicket.host;
-            String serverAddr = resolvedIp.contains(":") ? "[" + resolvedIp + "]:" + finalTicket.port : resolvedIp + ":" + finalTicket.port;
-
-            rawRdp.getOutputStream().write(req.x224Request);
-            rawRdp.getOutputStream().flush();
-            byte[] x224Resp = readTpktFrame(rawRdp.getInputStream());
-            int selProto = checkX224Negotiation(x224Resp);
-            if (selProto == 0) {
+            Upstream upstream;
+            try {
+                upstream = connectRdp(finalTicket.host, finalTicket.port, finalTicket.timeoutMs,
+                        req.x224Request, finalTicket.trustedFingerprint, finalTicket.allowRsaRetry);
+            } catch (PinMismatch e) {
+                writeWsFrame(wsOut, 0x2, buildError(1, 502, null, 42));
+                return;
+            } catch (UsageMismatch e) {
+                writeWsFrame(wsOut, 0x2, buildError(0x4001, 502, null, 40));
+                return;
+            } catch (ProtocolException e) {
                 writeWsFrame(wsOut, 0x2, buildError(2, 502, null, null));
                 return;
+            } catch (SSLException | GeneralSecurityException | IllegalArgumentException e) {
+                writeWsFrame(wsOut, 0x2, buildError(2, 502, null, 40));
+                return;
             }
-
-            sslRdp = upgradeToTls(rawRdp, finalTicket.host, finalTicket.port, finalTicket.timeoutMs);
+            sslRdp = upstream.ssl;
+            String resolvedIp = sslRdp.getInetAddress() != null ? sslRdp.getInetAddress().getHostAddress() : finalTicket.host;
+            String serverAddr = resolvedIp.contains(":") ? "[" + resolvedIp + "]:" + finalTicket.port : resolvedIp + ":" + finalTicket.port;
             Certificate[] peerCerts = sslRdp.getSession().getPeerCertificates();
             if (peerCerts == null || peerCerts.length == 0) {
                 writeWsFrame(wsOut, 0x2, buildError(1, 502, null, 40));
@@ -685,7 +801,7 @@ final class RdpProxyServer implements AutoCloseable {
             activeSessions.put(finalTicket.sessionId, closeAll);
 
             // Step 2: Send RDCleanPath Response PDU
-            writeWsFrame(wsOut, 0x2, buildResponse(serverAddr, x224Resp, certChain));
+            writeWsFrame(wsOut, 0x2, buildResponse(serverAddr, upstream.response, certChain));
 
             // Step 3: Bidirectional relay (TLS -> WS on background thread, WS -> TLS on current thread)
             Thread tlsToWs = new Thread(() -> {
@@ -725,7 +841,6 @@ final class RdpProxyServer implements AutoCloseable {
                 boundTicket.runCleanupOnce();
             }
             if (sslRdp != null) try { sslRdp.close(); } catch (IOException ignored) {}
-            if (rawRdp != null) try { rawRdp.close(); } catch (IOException ignored) {}
             try { wsSocket.close(); } catch (IOException ignored) {}
         }
     }
