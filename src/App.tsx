@@ -28,6 +28,7 @@ import {
   X,
 } from 'lucide-react'
 import { MONITOR_COMMAND, parseMonitor } from './core/monitor.ts'
+import { canUseRdpPassword, sameRdpLogin, type RdpCredentials } from './core/rdpLogin.ts'
 import { evaluateAlertRules, type AlertTracker, type ImportPreviewItem } from './core/advancedOps.ts'
 import { TERMINAL_COLOR_SCHEMES } from './core/termHighlight.ts'
 import {
@@ -249,7 +250,7 @@ export function App() {
   const termApiRef = useRef<Map<string, { write: (s: string) => void; focus: () => void; getSize: () => { cols: number; rows: number } }>>(new Map())
   const pendingOutputRef = useRef<Map<string, string[]>>(new Map())
   // Ephemeral in-memory RDP secrets (consumed once on connect, never placed in React state or storage)
-  const rdpPendingSecretRef = useRef<Map<string, { secret: string; useSavedSecret: boolean }>>(new Map())
+  const rdpPendingSecretRef = useRef<Map<string, RdpCredentials>>(new Map())
   const [rdpReconnectNonces, setRdpReconnectNonces] = useState<Record<string, number>>({})
   const tabsRef = useRef<SessionTab[]>(tabs)
   tabsRef.current = tabs
@@ -911,7 +912,27 @@ export function App() {
     addNotification('blue', '已清除该主机保存的密码', '下次连接时将重新提示输入凭据。')
   }
 
-  // Connect SSH or Telnet session (supports optional native encrypted saved credentials)
+  async function recordRdpLogin(profile: HostProfile, accepted: boolean, passwordToSave?: string) {
+    const matches = (p: HostProfile) => p.id === profile.id && p.protocol === 'rdp' && sameRdpLogin(p, profile)
+    if (!storeRef.current.profiles.some(matches)) return
+    if (accepted && passwordToSave) {
+      try {
+        const { saved } = await bridge.secretSave(profile.id, passwordToSave)
+        if (!saved) throw new Error()
+      } catch {
+        addNotification('amber', '未能保存 Windows 登录密码', '当前连接不受影响，下次连接请重新输入密码。')
+        return
+      }
+    }
+    setStore(prev => ({
+      ...prev,
+      profiles: prev.profiles.map(p => matches(p)
+        ? { ...p, hasSavedSecret: passwordToSave ? true : p.hasSavedSecret, rdpRequirePassword: !accepted || undefined }
+        : p),
+    }))
+  }
+
+  // Connect SSH, RDP or Telnet with optional native encrypted saved credentials.
   async function connectToProfile(
     profile: HostProfile,
     secret: string,
@@ -919,8 +940,18 @@ export function App() {
     rememberSecret = false,
     useSavedSecret = false,
   ) {
+    const isRdp = profile.protocol === 'rdp'
+    const saved = isRdp ? storeRef.current.profiles.find(p => p.id === profile.id) : undefined
+    if (isRdp && !secret && !(useSavedSecret && canUseRdpPassword(saved, profile))) {
+      setConnectModal({ mode: 'auth', profile, requireFreshSecret: true })
+      return
+    }
+    const rememberOnSuccess = isRdp && rememberSecret && Boolean(secret)
     let effectiveProfile = profile
-    if (shouldSave || rememberSecret) {
+    if (rememberOnSuccess) {
+      // A failed attempt must never overwrite the last saved password.
+      effectiveProfile = await saveHostProfile({ ...profile, hasSavedSecret: Boolean(saved?.hasSavedSecret), rdpRequirePassword: true })
+    } else if (shouldSave || rememberSecret) {
       effectiveProfile = await saveHostProfile(profile, {
         secret,
         rememberSecret: useSavedSecret ? true : rememberSecret,
@@ -948,11 +979,12 @@ export function App() {
       const rdpTabId = existingTab ? existingTab.tabId : uid('tab')
       rdpPendingSecretRef.current.set(rdpTabId, {
         secret,
-        useSavedSecret: useSavedSecret || (!secret && Boolean(effectiveProfile.hasSavedSecret)),
+        useSavedSecret: !secret && useSavedSecret,
+        rememberOnSuccess,
       })
       if (existingTab) {
         setTabs(prev =>
-          prev.map(t => (t.tabId === rdpTabId ? { ...t, title: effectiveProfile.name, status: 'connecting', errorMessage: '' } : t)),
+          prev.map(t => (t.tabId === rdpTabId ? { ...t, title: effectiveProfile.name, rdpProfile: effectiveProfile, status: 'connecting', errorStage: undefined, errorMessage: '' } : t)),
         )
         setRdpReconnectNonces(prev => ({ ...prev, [rdpTabId]: (prev[rdpTabId] || 0) + 1 }))
       } else {
@@ -962,6 +994,7 @@ export function App() {
           title: effectiveProfile.name,
           profileId: effectiveProfile.id,
           protocol: 'rdp',
+          rdpProfile: effectiveProfile,
           status: 'connecting',
         }
         setTabs(prev => [...prev, newRdpTab])
@@ -1083,7 +1116,7 @@ export function App() {
       void connectToProfile(profile, '', false, false, false)
       return
     }
-    if ((profile.protocol === 'ssh' || profile.protocol === 'rdp') && profile.hasSavedSecret) {
+    if ((profile.protocol === 'ssh' || profile.protocol === 'rdp') && profile.hasSavedSecret && !profile.rdpRequirePassword) {
       void connectToProfile(profile, '', false, true, true)
       return
     }
@@ -1132,6 +1165,7 @@ export function App() {
   }
 
   function closeTab(tab: SessionTab) {
+    rdpPendingSecretRef.current.delete(tab.tabId)
     clearReconnectTimer(tab.tabId)
     activeMacroRecordingsRef.current.delete(tab.tabId)
     setMacroRecordingTabIds(prev => prev.filter(id => id !== tab.tabId))
@@ -1743,7 +1777,7 @@ export function App() {
                 style={{ display: activeIsSession ? 'flex' : 'none' }}
               >
                 {sessionTabsOnly.map(sessTab => {
-                  const prof = store.profiles.find(p => p.id === sessTab.profileId)
+                  const prof = sessTab.rdpProfile || store.profiles.find(p => p.id === sessTab.profileId)
                   const grp = store.groups.find(g => g.id === prof?.groupId)
                   const isVisible = activeTabId === sessTab.tabId || (isSplitActive && secondaryTab?.tabId === sessTab.tabId)
                   if (sessTab.protocol === 'rdp') {
@@ -1764,7 +1798,11 @@ export function App() {
                         autoReconnectMaxRetries={store.preferences.autoReconnectMaxRetries}
                         consumePendingSecret={consumeRdpPendingSecret}
                         onUpdateTab={updateSessionTab}
-                        onRequestAuth={p => setConnectModal({ mode: 'auth', profile: p })}
+                        onLoginResult={recordRdpLogin}
+                        onRequestAuth={p => {
+                          const current = storeRef.current.profiles.find(saved => saved.id === p.id && sameRdpLogin(saved, p))
+                          setConnectModal({ mode: 'auth', profile: current || p, requireFreshSecret: true })
+                        }}
                         onConnectGatewayProfile={gwId => {
                           const gwProf = store.profiles.find(p => p.id === gwId)
                           if (gwProf) handleQuickSwitchOrConnect(gwProf)

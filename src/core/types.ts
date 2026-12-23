@@ -53,6 +53,7 @@ export interface HostProfile {
   serialParity?: 'none' | 'even' | 'odd'
   // Windows RDP options (R21–R26, never stores passwords)
   rdpDomain?: string
+  rdpRequirePassword?: boolean
   rdpGatewayMode?: 'direct' | 'ssh' | 'tunnel'
   rdpGatewayProfileId?: string
   rdpGatewayTunnelId?: string
@@ -114,6 +115,7 @@ export interface SessionTab {
     terminalType: string
   } | null
   // RDP live desktop metadata (R21–R26)
+  rdpProfile?: HostProfile // Connection snapshot, including one-off profiles, without credentials
   rdpDesktopSize?: { width: number; height: number } | null
   rdpTrustedFingerprint?: string
   rdpViaGateway?: string

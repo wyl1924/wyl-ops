@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { OutputBatcher } from '../src/core/batcher.ts'
 import { formatIronRdpError, IronErrorKind, nextRdpRetry } from '../src/core/rdpClient.ts'
+import { canUseRdpPassword } from '../src/core/rdpLogin.ts'
 import {
   buildCaptureFilterExpr,
   parseCapturePreflight,
@@ -21,7 +22,7 @@ import {
   extractTemplateParams,
   redactLogText,
 } from '../src/core/store.ts'
-import type { AppPackage, EnvironmentConfig } from '../src/core/types.ts'
+import type { AppPackage, EnvironmentConfig, HostProfile } from '../src/core/types.ts'
 
 function rdpProxyFailure(details: Record<string, number>) {
   return formatIronRdpError({
@@ -48,6 +49,45 @@ test('RDP reports certificate Key Usage separately from password or protocol err
   assert.match(unconfirmed.summary, /RSA/)
   assert.equal(nextRdpRetry(unconfirmed, null, 1, 3), null)
   assert.equal(rdpProxyFailure({ tlsAlertCode: 42 }).stage, 'fingerprint')
+})
+
+test('RDP only reuses a saved password for the original login and destination before a rejection', () => {
+  const host: HostProfile = {
+    id: 'rdp', protocol: 'rdp', name: 'Fixture', host: 'server.example', port: 3389,
+    username: 'local-user', auth: 'password', hasSavedSecret: true,
+    keyPath: '', groupId: '', tags: [], favorite: false, lastUsedAt: null,
+  }
+  assert.equal(canUseRdpPassword(host, { ...host, rdpDomain: '', rdpGatewayMode: 'direct' }), true)
+  assert.equal(canUseRdpPassword(undefined, host), false)
+  assert.equal(canUseRdpPassword({ ...host, rdpRequirePassword: true }, host), false)
+  assert.equal(canUseRdpPassword({ ...host, hasSavedSecret: false }, host), false)
+  for (const change of [{ username: 'other' }, { host: 'other.example' }, { port: 3390 },
+    { rdpDomain: 'DOMAIN' }, { rdpGatewayMode: 'ssh' as const }]) {
+    assert.equal(canUseRdpPassword(host, { ...host, ...change }), false)
+  }
+  const tunneled = { ...host, rdpGatewayMode: 'tunnel' as const, rdpGatewayTunnelId: 't1' }
+  assert.equal(canUseRdpPassword(tunneled, { ...tunneled, rdpGatewayTunnelId: 't2' }), false)
+})
+
+test('RDP treats CredSSP logon rejection as non-retryable without assuming a bad password', () => {
+  const trace = '[CredSSP] CredSSP: InvalidToken: CredSSP server returned an error status; status is STATUS_LOGON_FAILURE [0xc000006d]'
+  for (const err of [
+    { kind: () => IronErrorKind.LogonFailure },
+    { kind: () => IronErrorKind.WrongPassword, backtrace: () => trace },
+    { kind: () => IronErrorKind.General, backtrace: () => '0xC000006D WebSocket Closed' },
+    new Error('CredSSP: STATUS_LOGON_FAILURE'),
+    '0xc000006d ECONNREFUSED',
+  ]) {
+    const diag = formatIronRdpError(err)
+    assert.equal(diag.stage, 'auth')
+    assert.doesNotMatch(diag.summary, /密码错误/)
+    assert.match(diag.advice, /本机账号.*域可留空.*登录方式.*4625.*子状态/)
+    assert.equal(nextRdpRetry(diag, 60_000, 1, 3), null)
+  }
+  assert.equal(formatIronRdpError(trace).detail, trace)
+  assert.match(formatIronRdpError({ kind: () => IronErrorKind.WrongPassword }).summary, /密码错误/)
+  assert.match(formatIronRdpError({ kind: () => IronErrorKind.AccessDenied, backtrace: () => trace }).summary, /权限/)
+  assert.equal(formatIronRdpError('KEY_USAGE_BIT_INCORRECT ' + trace).stage, 'fingerprint')
 })
 
 test('RDP retries only known transport failures after login, with a bounded backoff across flapping sessions', () => {

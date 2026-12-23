@@ -36,6 +36,7 @@ import {
   sendRdpKeyCombo,
   sendRdpUnicodeText,
 } from '../core/rdpClient.ts'
+import { canUseRdpPassword, type RdpCredentials } from '../core/rdpLogin.ts'
 import { envLabel, envTone, formatBytes, formatTimestamp } from '../core/store.ts'
 import type { HostGroup, HostProfile, SessionTab, TunnelRule, TunnelRuntime } from '../core/types.ts'
 import { CopyButton, Dot, Notice, Tag } from '../components/UiPrimitives.tsx'
@@ -86,6 +87,7 @@ export function RdpView({
   reconnectNonce,
   autoReconnectMaxRetries,
   consumePendingSecret,
+  onLoginResult,
   onUpdateTab,
   onRequestAuth,
   onConnectGatewayProfile,
@@ -104,7 +106,8 @@ export function RdpView({
   tunnelRuntimes: Record<string, TunnelRuntime>
   reconnectNonce: number
   autoReconnectMaxRetries: number
-  consumePendingSecret: (tabId: string) => { secret: string; useSavedSecret: boolean } | null
+  consumePendingSecret: (tabId: string) => RdpCredentials | null
+  onLoginResult: (profile: HostProfile, accepted: boolean, passwordToSave?: string) => Promise<void>
   onUpdateTab: (tabId: string, patch: Partial<SessionTab>) => void
   onRequestAuth: (profile: HostProfile) => void
   onConnectGatewayProfile: (profileId: string) => void
@@ -125,7 +128,7 @@ export function RdpView({
   const uploadedFilesRef = useRef<Map<number, File>>(new Map())
   const downloadStreamsRef = useRef<Map<number, ActiveDownloadState>>(new Map())
   const nextStreamIdRef = useRef(1)
-  const transientSecretRef = useRef<{ secret: string; useSavedSecret: boolean } | null>(null)
+  const transientSecretRef = useRef<RdpCredentials | null>(null)
   const resizeDebounceRef = useRef<number | null>(null)
 
   // Touch state for Android / touchscreens
@@ -288,8 +291,15 @@ export function RdpView({
       rdpViaGateway: gatewayInfo.label,
     })
 
-    let secretToUse = transientSecretRef.current?.secret || ''
-    const useSaved = Boolean(transientSecretRef.current?.useSavedSecret || (!secretToUse && profile.hasSavedSecret))
+    const credentials = transientSecretRef.current
+    const saved = allProfiles.find(p => p.id === profile.id)
+    if (!credentials || (!credentials.secret && !(credentials.useSavedSecret && canUseRdpPassword(saved, profile)))) {
+      transientSecretRef.current = null
+      setPhase('disconnected')
+      onUpdateTab(tab.tabId, { status: 'auth_failed', errorStage: 'auth', errorMessage: '需要输入 Windows 登录密码' })
+      onRequestAuth(profile)
+      return
+    }
     let connectedAt: number | null = null
 
     try {
@@ -300,8 +310,8 @@ export function RdpView({
         host: gatewayInfo.host,
         port: gatewayInfo.port,
         profileId: profile.id,
-        secret: secretToUse,
-        useSavedSecret: useSaved,
+        secret: credentials.secret,
+        useSavedSecret: !credentials.secret && credentials.useSavedSecret,
         trustedFingerprint: fingerprintToPin,
         allowRsaRetry: certInfo?.rsaKeyExchange === true && certInfo.fingerprint256 === fingerprintToPin,
         sshSessionId: gatewayInfo.sshSessionId || undefined,
@@ -313,9 +323,10 @@ export function RdpView({
       }
       proxySessionIdRef.current = proxy.sessionId
 
-      const finalPassword = proxy.resolvedSecret || secretToUse
-      secretToUse = '' // minimize plaintext lifetime
+      const finalPassword = credentials.secret || proxy.resolvedSecret
       if (!finalPassword) {
+        transientSecretRef.current = null
+        void onLoginResult(profile, false)
         teardownActiveSession()
         setPhase('disconnected')
         onUpdateTab(tab.tabId, { status: 'auth_failed', errorStage: 'auth', errorMessage: '需要输入 Windows 登录密码' })
@@ -557,6 +568,10 @@ export function RdpView({
       }
 
       sessionRef.current = session
+      if (credentials.rememberOnSuccess) {
+        credentials.rememberOnSuccess = false
+        void onLoginResult(profile, true, credentials.secret)
+      }
       const ds = session.desktopSize()
       const actualSize = { width: ds.width, height: ds.height }
       if (canvas.width !== actualSize.width) canvas.width = actualSize.width
@@ -596,7 +611,10 @@ export function RdpView({
       const connectedMs = connectedAt === null ? null : Date.now() - connectedAt
       const next = nextRdpRetry(diag, connectedMs, attempt, retryLimitRef.current)
       if (diag.stage === 'fingerprint') setTrustedFp('')
-      if (diag.stage === 'auth') transientSecretRef.current = null
+      if (diag.stage === 'auth') {
+        transientSecretRef.current = null
+        void onLoginResult(profile, false)
+      }
       const exhausted = !next && diag.retryable && attempt > 0
       const summary = exhausted ? `自动重连 ${attempt} 次未成功` : diag.summary
       setErrorInfo({ ...diag, summary })
@@ -622,6 +640,8 @@ export function RdpView({
     legacyGraphicsMode,
     tab.tabId,
     teardownActiveSession,
+    allProfiles,
+    onLoginResult,
     onUpdateTab,
     onRequestAuth,
     onAddNotification,
@@ -1328,7 +1348,7 @@ export function RdpView({
             </>
           )}
 
-          {!retry && phase !== 'connected' && phase !== 'connecting' && phase !== 'probing' && (
+          {!retry && errorInfo?.stage !== 'auth' && phase !== 'connected' && phase !== 'connecting' && phase !== 'probing' && (
             <button type="button" className="btn btn-sm btn-primary" onClick={() => void runCertProbeAndConnect(false)}>
               <RefreshCw size={13} /> 重新连接
             </button>
@@ -1609,13 +1629,15 @@ export function RdpView({
                 )}
                 <div className="row" style={{ justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap' }}>
                   {profile && (phase === 'disconnected' || errorInfo?.stage === 'auth') && (
-                    <button type="button" className="btn" onClick={() => onRequestAuth(profile)}>
-                      <LockKeyhole size={14} /> 重新输入密码
+                    <button type="button" className={errorInfo?.stage === 'auth' ? 'btn btn-primary' : 'btn'} onClick={() => onRequestAuth(profile)}>
+                      <LockKeyhole size={14} /> 重新输入登录信息
                     </button>
                   )}
-                  <button type="button" className="btn btn-primary" onClick={() => void runCertProbeAndConnect(phase === 'error' && errorInfo?.stage === 'fingerprint')}>
-                    <RefreshCw size={14} /> {errorInfo?.stage === 'fingerprint' ? '重新检查证书' : '立即重连'}
-                  </button>
+                  {errorInfo?.stage !== 'auth' && (
+                    <button type="button" className="btn btn-primary" onClick={() => void runCertProbeAndConnect(phase === 'error' && errorInfo?.stage === 'fingerprint')}>
+                      <RefreshCw size={14} /> {errorInfo?.stage === 'fingerprint' ? '重新检查证书' : '立即重连'}
+                    </button>
+                  )}
                 </div>
               </div>
             </div>

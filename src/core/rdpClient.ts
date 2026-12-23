@@ -268,6 +268,19 @@ function keyUsageFailure(detail: string): RdpDiagnostic {
   }
 }
 
+// CredSSP may surface the same NTSTATUS through different IronRDP error kinds.
+const LOGON_FAILURE = /\b(?:STATUS_LOGON_FAILURE|(?:0x)?c000006d)\b/i
+
+function windowsLogonFailure(detail: string): RdpDiagnostic {
+  return {
+    stage: 'auth',
+    retryable: false,
+    summary: 'Windows 拒绝了本次登录',
+    detail,
+    advice: '请核对用户名和密码。使用服务器本机账号时，域可留空。若仍失败，请向管理员确认登录方式，并查看 Windows 安全日志中事件 4625 的子状态。',
+  }
+}
+
 function isRdpTransportError(message: string) {
   // IronRDP reports clean WebSocket EOF as a short read. Decoder errors can also
   // contain "not enough bytes", so only match it in the frame reader.
@@ -284,20 +297,24 @@ export function formatIronRdpError(err: unknown): RdpDiagnostic {
     const trace = typeof iron.backtrace === 'function' ? iron.backtrace() : ''
     const details = typeof iron.rdcleanpathDetails === 'function' ? iron.rdcleanpathDetails() : undefined
 
-    if (kind === IronErrorKind.WrongPassword || kind === IronErrorKind.LogonFailure) {
-      return {
-        stage: 'auth',
-        summary: 'Windows 身份认证失败（用户名或密码错误）',
-        detail: trace,
-        advice: '请核对 Windows 用户名、密码及域（Domain）；若使用微软在线账号，建议确认本机已启用密码登录或改用本地管理员账号。',
-      }
-    }
+    if (/KEY_USAGE_BIT_INCORRECT/i.test(trace)) return keyUsageFailure(trace)
     if (kind === IronErrorKind.AccessDenied) {
       return {
         stage: 'auth',
         summary: '服务器拒绝访问（当前账号无远程桌面登录权限）',
         detail: trace,
         advice: '请在目标 Windows 中将该用户加入「Remote Desktop Users」用户组，或确认策略允许远程登录。',
+      }
+    }
+    if (kind === IronErrorKind.LogonFailure || (kind !== IronErrorKind.RDCleanPath && LOGON_FAILURE.test(trace))) {
+      return windowsLogonFailure(trace)
+    }
+    if (kind === IronErrorKind.WrongPassword) {
+      return {
+        stage: 'auth',
+        summary: 'Windows 登录密码错误',
+        detail: trace,
+        advice: '请核对当前账号并重新输入 Windows 登录密码。',
       }
     }
     if (kind === IronErrorKind.NegotiationFailure) {
@@ -393,6 +410,7 @@ export function formatIronRdpError(err: unknown): RdpDiagnostic {
   if (/KEY_USAGE_BIT_INCORRECT/i.test(msg)) return keyUsageFailure(msg)
   const isAuth = /密码|认证|Logon|AccessDenied|WrongPassword/i.test(msg)
   const isFp = /指纹|证书/i.test(msg) && !/TLS 握手失败/i.test(msg)
+  if (!isFp && LOGON_FAILURE.test(msg)) return windowsLogonFailure(msg)
   const isTlsProto = /UNSUPPORTED_PROTOCOL|WRONG_VERSION_NUMBER|TLSV1|SSL routines|TLS 握手失败/i.test(msg)
   const isRefused = /ECONNREFUSED|连接被拒绝/i.test(msg)
   const isTimeout = /ETIMEDOUT|超时/i.test(msg)

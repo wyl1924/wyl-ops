@@ -23,6 +23,7 @@ import {
   Usb,
   Wrench,
 } from 'lucide-react'
+import { canUseRdpPassword } from '../core/rdpLogin.ts'
 import { envLabel, envTone, uid } from '../core/store.ts'
 import type { EnvKind, HostGroup, HostProfile, ProtocolKind, SessionTab, TunnelRule, TunnelRuntime } from '../core/types.ts'
 import { CopyButton, Dot, Modal, Notice, StepBar, Tag } from '../components/UiPrimitives.tsx'
@@ -30,6 +31,7 @@ import { bridge } from '../platform/bridge.ts'
 
 export interface ConnectDialogState {
   mode: 'new' | 'edit' | 'auth'
+  requireFreshSecret?: boolean
   initialProtocol?: ProtocolKind
   profile?: HostProfile
 }
@@ -238,7 +240,9 @@ export function ConnectionModal({
   const [secret, setSecret] = useState('')
   const [hasSavedSecret, setHasSavedSecret] = useState<boolean>(Boolean(existing?.hasSavedSecret))
   const [rememberSecret, setRememberSecret] = useState<boolean>(existing ? (existing.hasSavedSecret !== false) : true)
-  const [saveProfile, setSaveProfile] = useState(true)
+  const mayReuseRdpPassword = hasSavedSecret && rememberSecret && !state.requireFreshSecret
+    && canUseRdpPassword(existing, { ...curDraft, port: Number(port) })
+  const [saveProfile, setSaveProfile] = useState(() => initProto !== 'rdp' || !existing || profiles.some(p => p.id === existing.id))
   const [ackPlaintext, setAckPlaintext] = useState(false)
   const [detectedDevices, setDetectedDevices] = useState<Array<{ name: string; path: string }>>([])
   const [scanningDevices, setScanningDevices] = useState(false)
@@ -347,6 +351,7 @@ export function ConnectionModal({
       serialDataBits,
       serialStopBits,
       serialParity,
+      rdpRequirePassword: (protoTab === 'rdp' && hasSavedSecret && rememberSecret && !secret && !mayReuseRdpPassword) || undefined,
       rdpDomain: protoTab === 'rdp' ? curDraft.rdpDomain.trim() : undefined,
       rdpGatewayMode: protoTab === 'rdp' ? curDraft.rdpGatewayMode : undefined,
       rdpGatewayProfileId: protoTab === 'rdp' ? curDraft.rdpGatewayProfileId : undefined,
@@ -376,7 +381,7 @@ export function ConnectionModal({
     setError('')
     const built = buildProfile()
     if (!built) return
-    const canReuseSaved = hasSavedSecret && !secret
+    const canReuseSaved = !secret && (protoTab === 'rdp' ? mayReuseRdpPassword : hasSavedSecret)
     if (protoTab === 'ssh' && auth === 'password' && !secret && !canReuseSaved && !demoMode) {
       setError('请输入登录密码')
       return
@@ -647,7 +652,7 @@ export function ConnectionModal({
             </div>
             <div className="field">
               <label className="field-label">
-                登录密码{hasSavedSecret ? '（已加密记住，留空即使用已保存密码）' : ''}
+                登录密码{mayReuseRdpPassword ? '（已加密记住，留空即使用已保存密码）' : ''}
               </label>
               <input
                 className="input-control mono"
@@ -656,9 +661,12 @@ export function ConnectionModal({
                 value={secret}
                 onChange={e => setSecret(e.target.value)}
                 onKeyDown={e => e.key === 'Enter' && handleConnectClick()}
-                placeholder={hasSavedSecret ? '••••••••（留空沿用已保存密码，输入新密码可更新）' : '输入 Windows 登录密码'}
+                placeholder={mayReuseRdpPassword ? '••••••••（留空沿用已保存密码，输入新密码可更新）' : '输入 Windows 登录密码'}
               />
             </div>
+            {(state.requireFreshSecret || existing?.rdpRequirePassword) && (
+              <Notice tone="amber">请重新输入 Windows 登录密码。本次连接不会自动使用已保存的密码。</Notice>
+            )}
             <div className="between" style={{ gap: 8 }}>
               <label className="checkbox-label">
                 <input
@@ -666,7 +674,7 @@ export function ConnectionModal({
                   checked={rememberSecret}
                   onChange={e => setRememberSecret(e.target.checked)}
                 />
-                记住登录密码（本地加密保险库保存，下次一键直连）
+                记住登录密码（连接成功后加密保存）
               </label>
               {hasSavedSecret && existing?.id && onForgetSecret && (
                 <button
@@ -1427,7 +1435,7 @@ export function SessionsView({
                         <td className="mono">
                           {p.username ? `${p.username}@` : ''}{p.host}:{p.port}
                           <div className="row" style={{ gap: 4, marginTop: 2 }}>
-                            {p.hasSavedSecret && <Tag tone="green">已记住密码</Tag>}
+                            {p.rdpRequirePassword ? <Tag tone="amber">需重新输入密码</Tag> : p.hasSavedSecret && <Tag tone="green">已记住密码</Tag>}
                             {p.jump && <Tag tone="purple">ProxyJump · {p.jump.split(',').filter(Boolean).length} 跳</Tag>}
                             {p.protocol === 'rdp' && p.rdpGatewayMode && p.rdpGatewayMode !== 'direct' && (
                               <Tag tone="purple">SSH 网关</Tag>
