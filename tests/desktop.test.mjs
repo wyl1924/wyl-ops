@@ -726,6 +726,7 @@ test('Electron RDP: match Server 2019 certificate Key Usage and pin both TLS att
   const noMatch = await serve('keyEncipherment', 'ECDHE-RSA-AES256-GCM-SHA384')
   const unusable = await serve('dataEncipherment', server2019)
   const modern = await serve('digitalSignature,keyEncipherment', server2019)
+  const rsaFirst = await serve('digitalSignature,keyEncipherment', 'AES256-GCM-SHA384')
   await promisify(execFile)(electron, ['--input-type=module', '-e', `
     import assert from 'node:assert/strict'
     import { probeRdpCertificate, performRdpUpstreamHandshake } from ${JSON.stringify(import.meta.resolve('../desktop/rdp-proxy.mjs'))}
@@ -759,6 +760,12 @@ test('Electron RDP: match Server 2019 certificate Key Usage and pin both TLS att
       code: 'ERR_SSL_KEY_USAGE_BIT_INCORRECT', message: /digitalSignature.*keyEncipherment/,
     })
     assert.equal((await probeRdpCertificate({ ...opts, port: ${modern.port} })).rsaKeyExchange, false)
+    const direct = { ...opts, port: ${rsaFirst.port}, trustedFingerprint: '${rsaFirst.pin}' }
+    await assert.rejects(performRdpUpstreamHandshake(direct), { rdpErrorCode: 0x4002 })
+    const rsaInfo = await probeRdpCertificate(direct)
+    assert.equal(rsaInfo.rsaKeyExchange, true)
+    const confirmed = await performRdpUpstreamHandshake({ ...direct, allowRsaRetry: rsaInfo.rsaKeyExchange })
+    confirmed.tlsSocket.destroy()
     const probed = await probeRdpCertificate(sig)
     assert.equal(probed.fingerprint256, sig.trustedFingerprint)
     assert.equal(probed.selectedProtocol, 2)
@@ -773,5 +780,6 @@ test('Electron RDP: match Server 2019 certificate Key Usage and pin both TLS att
   assert.equal(noMatch.attempts(), 2)
   assert.equal(unusable.attempts(), 2, 'Key Usage must also be enforced on the second handshake')
   assert.equal(modern.attempts(), 1)
+  assert.equal(rsaFirst.attempts(), 3)
   assert.equal(sig.attempts(), 5, 'one ECDHE retry per compatible probe and handshake, none for a bad pin')
 })

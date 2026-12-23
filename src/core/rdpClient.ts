@@ -309,8 +309,16 @@ export function formatIronRdpError(err: unknown): RdpDiagnostic {
       }
     }
     if (kind === IronErrorKind.RDCleanPath) {
-      // The desktop proxy reserves this implementation-specific code for Key Usage.
+      // RDP proxy certificate and key exchange errors require a fresh probe.
       if (details?.errorCode === 0x4001) return keyUsageFailure(trace || 'KEY_USAGE_BIT_INCORRECT')
+      if (details?.errorCode === 0x4002) {
+        return {
+          stage: 'fingerprint',
+          summary: '服务器改用了未经确认的 RSA 密钥交换',
+          detail: trace,
+          advice: '连接已中止。请重新检查证书，向管理员核对指纹后再决定是否使用 RSA 密钥交换。',
+        }
+      }
       if (details?.tlsAlertCode === 42) {
         return {
           stage: 'fingerprint',

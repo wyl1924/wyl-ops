@@ -367,6 +367,7 @@ function getRdpTlsCiphers() {
 
 const KEY_USAGE_ERROR = 'ERR_SSL_KEY_USAGE_BIT_INCORRECT'
 const RDP_KEY_USAGE_ERROR_CODE = 0x4001 // RDCleanPath implementation-specific code
+const RDP_RSA_CONFIRMATION_REQUIRED = 0x4002
 const ECDHE_RETRY = {
   minVersion: 'TLSv1.2', maxVersion: 'TLSv1.3',
   ciphers: 'ECDHE-RSA-AES128-GCM-SHA256:ECDHE-RSA-AES256-GCM-SHA384',
@@ -446,7 +447,7 @@ function checkFingerprint(expected, actual) {
   }
 }
 
-async function connectRdpOnce({ host, port, timeoutMs, x224Request, trustedFingerprint }, retry) {
+async function connectRdpOnce({ host, port, timeoutMs, x224Request, trustedFingerprint, allowRsaRetry }, retry) {
   const tcpSocket = await connectTcp(host, port, timeoutMs)
   let tlsSocket
   let selectedProtocol
@@ -469,7 +470,15 @@ async function connectRdpOnce({ host, port, timeoutMs, x224Request, trustedFinge
     const fingerprint = formatFingerprint(certChain[0])
     checkFingerprint(trustedFingerprint, fingerprint)
     checkFingerprint(retry?.fingerprint, fingerprint)
-    return { x224Response, certChain, tlsSocket, serverAddr, cert, fingerprint, selectedProtocol }
+    // The server may change its cipher preference between the probe and login,
+    // even with the same leaf. Never relay data over unconfirmed RSA transport.
+    const rsaKeyExchange = tlsSocket.getCipher()?.standardName?.startsWith('TLS_RSA_WITH_') === true
+    if (rsaKeyExchange && !allowRsaRetry) {
+      const err = new Error('RDP 服务器选择了未经确认的 RSA 密钥交换，请重新检查证书')
+      err.rdpErrorCode = RDP_RSA_CONFIRMATION_REQUIRED
+      throw err
+    }
+    return { x224Response, certChain, tlsSocket, serverAddr, cert, fingerprint, selectedProtocol, rsaKeyExchange }
   } catch (err) {
     const socket = tlsSocket || tcpSocket
     socket.destroy()
@@ -526,7 +535,7 @@ export async function probeRdpCertificate({ host, port = 3389, timeoutMs = 10_00
   if (!targetHost || targetHost.length > 253) throw new Error('请输入有效的 RDP 主机地址')
   if (!Number.isInteger(targetPort) || targetPort < 1 || targetPort > 65535) throw new Error('无效的 RDP 端口')
 
-  const { tlsSocket, cert, fingerprint, selectedProtocol } = await connectRdp({
+  const { tlsSocket, cert, fingerprint, selectedProtocol, rsaKeyExchange } = await connectRdp({
     host: targetHost, port: targetPort, timeoutMs, x224Request: RDP_PROBE_REQUEST, allowRsaRetry: true,
   })
   try {
@@ -542,7 +551,7 @@ export async function probeRdpCertificate({ host, port = 3389, timeoutMs = 10_00
       validTo: cert.valid_to || '',
       selectedProtocol,
       tlsProtocol: tlsSocket.getProtocol() || '',
-      rsaKeyExchange: tlsSocket.getCipher()?.standardName?.startsWith('TLS_RSA_WITH_') === true,
+      rsaKeyExchange,
     }
   } finally {
     tlsSocket.end()
@@ -850,7 +859,8 @@ export function createLocalRdpProxyServer() {
         // Code 1 + HTTP 502 without more detail is treated as a transient
         // transport failure by older clients. Malformed TPKT, X.224 and
         // RDCleanPath messages must instead be reported as protocol errors.
-        const errorCode = err?.code === KEY_USAGE_ERROR ? RDP_KEY_USAGE_ERROR_CODE
+        const errorCode = err?.rdpErrorCode === RDP_RSA_CONFIRMATION_REQUIRED ? RDP_RSA_CONFIRMATION_REQUIRED
+          : err?.code === KEY_USAGE_ERROR ? RDP_KEY_USAGE_ERROR_CODE
           : err?.wsaCode || err?.tlsAlertCode === 42 ? 1 : 2
         try {
           ws.sendBinary(buildRDCleanPathError(errorCode, {

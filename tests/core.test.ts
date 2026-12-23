@@ -43,6 +43,10 @@ test('RDP reports certificate Key Usage separately from password or protocol err
   const exhausted = formatIronRdpError(raw + ' TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384 使用 TLS 1.2 RSA AES-GCM 重试失败：TLS_RSA_WITH_AES_256_GCM_SHA384')
   assert.match(exhausted.advice, /Digital Signature.*RSA 兼容连接也失败/)
   assert.equal(nextRdpRetry(exhausted, null, 1, 3), null)
+  const unconfirmed = rdpProxyFailure({ errorCode: 0x4002 })
+  assert.equal(unconfirmed.stage, 'fingerprint')
+  assert.match(unconfirmed.summary, /RSA/)
+  assert.equal(nextRdpRetry(unconfirmed, null, 1, 3), null)
   assert.equal(rdpProxyFailure({ tlsAlertCode: 42 }).stage, 'fingerprint')
 })
 
