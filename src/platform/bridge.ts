@@ -1,3 +1,4 @@
+import type { Metrics } from '../core/monitor.ts'
 import type {
   DiagDnsResult,
   DiagHttpResult,
@@ -407,6 +408,14 @@ class PlatformBridge {
 
   connect(params: Record<string, unknown>) {
     return this.invoke<{ session: string; latencyMs?: number; protocol?: string; negotiated?: unknown }>('connect', params)
+  }
+
+  openLocalTerminal(session: string, cols: number, rows: number) {
+    return this.invoke<{ localUser: string; localShell: string }>('openLocalTerminal', { session, cols, rows })
+  }
+
+  localMetrics(session: string) {
+    return this.invoke<Metrics>('localMetrics', { session })
   }
 
   listDevices(protocol: 'serial' | 'bluetooth'): Promise<Array<{ name: string; path: string; kind?: string }>> {

@@ -6,7 +6,7 @@ import { copyFile, lstat, mkdir, readdir, readFile, rename, rm, rmdir, unlink, w
 import net from 'node:net'
 import { homedir, tmpdir } from 'node:os'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
   checkLocalPortAvailable,
   checkOpenSsh,
@@ -22,6 +22,8 @@ import {
   removeKnownHost,
 } from './diagnostics.mjs'
 import { readLocalDocument, saveLocalDocument } from './files.mjs'
+import { sampleMacMetrics } from './mac-monitor.mjs'
+import { startMacTerminal } from './mac-terminal.mjs'
 import { createLocalRdpProxyServer, probeRdpCertificate } from './rdp-proxy.mjs'
 import { connectSerial, listLocalSerialDevices } from './serial.mjs'
 import { listSshfsMounts, mountSshfs, unmountAllAppSshfs, unmountSshfs, validateMountPoint } from './sshfs.mjs'
@@ -34,8 +36,10 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const isMac = process.platform === 'darwin'
 const isWin = process.platform === 'win32'
 
+const appPage = pathToFileURL(path.join(__dirname, '..', 'dist', 'index.html')).href
+const devUrl = !app.isPackaged && process.env.WYL_DEV_URL
 let mainWindow = null
-const sessions = new Map() // id -> { kind: 'ssh'|'telnet'|'serial'|'bluetooth', client, shell, host, port, username, tunnels: Map<tid, {close}> }
+const sessions = new Map() // id -> { kind, client?, shell, host?, port?, username?, tunnels? }
 const vncSessions = new Map() // id -> VNC client instance
 const rdpProxy = createLocalRdpProxyServer()
 const pendingTrust = new Map() // requestId -> resolve(boolean)
@@ -202,6 +206,12 @@ async function closeSessionById(id) {
   }
   try { entry.shell?.close() } catch { /* ignore */ }
   try { entry.client?.close() } catch { /* ignore */ }
+}
+
+function closeLocalTerminals() {
+  for (const [id, entry] of sessions) {
+    if (entry.kind === 'local') void closeSessionById(id)
+  }
 }
 
 async function closeAllSessions() {
@@ -458,6 +468,33 @@ async function handleInvoke(method, params = {}) {
       return { path: to }
     }
 
+    case 'openLocalTerminal': {
+      if (!isMac) throw new Error('本机终端仅支持 macOS 桌面端')
+      const id = params.session
+      if (typeof id !== 'string' || !/^local-[\da-f-]{36}$/.test(id) || sessions.has(id)) {
+        throw new Error('本机终端会话标识无效或已使用')
+      }
+      const terminal = startMacTerminal(
+        data => sendEvent({ event: 'data', session: id, data }),
+        reason => {
+          if (sessions.get(id)?.shell !== terminal) return
+          sessions.delete(id)
+          sendEvent({ event: 'exit', session: id, data: reason })
+        },
+        params.cols, params.rows,
+      )
+      sessions.set(id, { kind: 'local', shell: terminal })
+      return { localUser: terminal.localUser, localShell: terminal.localShell }
+    }
+
+    case 'localMetrics': {
+      const entry = sessions.get(params.session)
+      if (entry?.kind !== 'local') throw new Error('本机终端未打开')
+      // Share a measurement if a manual refresh coincides with a polling tick.
+      entry.sampling ??= sampleMacMetrics().finally(() => { entry.sampling = null })
+      return entry.sampling
+    }
+
     case 'connect': {
       const protocol = params.protocol || 'ssh'
       const sessionId = randomUUID()
@@ -554,6 +591,7 @@ async function handleInvoke(method, params = {}) {
     case 'shell': {
       const entry = sessions.get(params.session)
       if (!entry) throw new Error('会话已关闭或不存在')
+      if (entry.kind === 'local') throw new Error('本机终端已经打开')
       if (entry.kind === 'telnet') {
         entry.client.start(
           data => sendEvent({ event: 'data', session: params.session, data }),
@@ -601,6 +639,7 @@ async function handleInvoke(method, params = {}) {
     case 'closeShell': {
       const entry = sessions.get(params.session)
       if (!entry) return null
+      if (entry.kind === 'local') return closeSessionById(params.session)
       if (entry.kind === 'telnet') entry.client.close()
       else {
         entry.shell?.close()
@@ -1069,6 +1108,15 @@ async function handleInvoke(method, params = {}) {
   }
 }
 
+function isAppPage(url) {
+  if (!url) return false
+  const page = new URL(url)
+  if (devUrl && page.origin === new URL(devUrl).origin && ['127.0.0.1', 'localhost', '[::1]'].includes(page.hostname)) return true
+  page.search = ''
+  page.hash = ''
+  return page.href === appPage
+}
+
 function createWindow() {
   const width = Number(process.env.WYL_WIN_WIDTH) || 1480
   const height = Number(process.env.WYL_WIN_HEIGHT) || 920
@@ -1095,25 +1143,24 @@ function createWindow() {
 
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   mainWindow.webContents.on('will-navigate', (event, url) => {
-    const devUrl = process.env.WYL_DEV_URL
-    if (devUrl && url.startsWith(devUrl)) return
-    if (url.startsWith('file://')) return
-    event.preventDefault()
+    if (!isAppPage(url)) event.preventDefault()
   })
+  mainWindow.webContents.on('did-start-loading', closeLocalTerminals)
+  mainWindow.webContents.on('render-process-gone', closeLocalTerminals)
 
-  if (process.env.WYL_DEV_URL) {
-    mainWindow.loadURL(process.env.WYL_DEV_URL)
-  } else {
-    mainWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'))
-  }
+  mainWindow.loadURL(devUrl && isAppPage(devUrl) ? devUrl : appPage)
 
   mainWindow.on('closed', () => {
+    closeLocalTerminals()
     mainWindow = null
   })
 }
 
-ipcMain.handle('wyl:invoke', async (_event, method, params) => {
+ipcMain.handle('wyl:invoke', async (event, method, params) => {
   try {
+    if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame || !isAppPage(event.senderFrame?.url)) {
+      throw new Error('仅允许 WYL Ops 主窗口调用桌面功能')
+    }
     return { ok: true, result: await handleInvoke(method, params) }
   } catch (error) {
     return { ok: false, error: error?.message || String(error) }

@@ -17,6 +17,7 @@ import {
   Search,
   Server,
   ShieldCheck,
+  SquareTerminal,
   Star,
   Trash2,
   Unplug,
@@ -1088,6 +1089,7 @@ export function SessionsView({
   sessionTabs,
   isMobile,
   demoMode,
+  onOpenLocal,
   onOpenConnectModal,
   onQuickSwitchOrConnect,
   onDeleteProfile,
@@ -1105,6 +1107,7 @@ export function SessionsView({
   sessionTabs: SessionTab[]
   isMobile: boolean
   demoMode: boolean
+  onOpenLocal?: () => void
   onOpenConnectModal: (s: ConnectDialogState) => void
   onQuickSwitchOrConnect: (profile: HostProfile) => void
   onDeleteProfile: (id: string) => void
@@ -1152,6 +1155,11 @@ export function SessionsView({
   }, [profiles, subTab, protoFilter, query, groupMap])
 
   const activeSession = sessionTabs.find(t => t.kind === 'session' && t.status === 'connected')
+  const localButton = onOpenLocal && (
+    <button type="button" className="btn" onClick={onOpenLocal} title="在这台 Mac 上运行命令并查看实时监控">
+      <SquareTerminal size={15} className="green" /> 本机终端
+    </button>
+  )
 
   function statusTag(profileId: string) {
     const t = tabByProfile.get(profileId)
@@ -1170,7 +1178,7 @@ export function SessionsView({
         <div className="page-head">
           <div>
             <h1 className="page-title">添加第一台主机</h1>
-            <div className="page-hint">尚未配置任何服务器连接 · 正常启动默认为空状态，不会自动探测示例地址</div>
+            <div className="page-hint">{onOpenLocal ? '直接使用这台 Mac 的终端和监控，或添加远程主机。' : '尚未配置任何服务器连接 · 正常启动默认为空状态，不会自动探测示例地址'}</div>
           </div>
           <div className="row">
             <button type="button" className="btn" onClick={onToggleDemoMode}>
@@ -1189,6 +1197,7 @@ export function SessionsView({
             填写服务器地址与用户名，登录时按需提供密码或私钥。首次连接将校验 SHA-256 主机指纹，凭据不落盘。
           </div>
           <div className="row" style={{ justifyContent: 'center', marginTop: 18 }}>
+            {localButton}
             <button type="button" className="btn btn-primary" onClick={() => onOpenConnectModal({ mode: 'new', initialProtocol: 'ssh' })}>
               <Plus size={15} /> 新建 SSH 连接
             </button>
@@ -1242,6 +1251,7 @@ export function SessionsView({
           <div className="page-hint">{groups.length} 个分组 · {profiles.length} 台主机</div>
         </div>
         <div className="row">
+          {localButton}
           <button type="button" className="btn" onClick={() => setSubTab(subTab === 'groups' ? 'all' : 'groups')}>
             <FolderTree size={15} /> {subTab === 'groups' ? '返回主机列表' : '管理分组'}
           </button>
@@ -1488,6 +1498,7 @@ export function SessionsView({
                   type="button"
                   className="btn btn-sm"
                   onClick={() => {
+                    if (activeSession.protocol === 'local') return onOpenLocal?.()
                     const p = profiles.find(x => x.id === activeSession.profileId)
                     if (p) onQuickSwitchOrConnect(p)
                   }}
@@ -1495,14 +1506,14 @@ export function SessionsView({
                   {activeSession.protocol === 'rdp' ? '进入远程桌面' : '进入终端'}
                 </button>
                 {activeSession.protocol === 'ssh' && (
-                  <>
                     <button type="button" className="btn btn-sm" onClick={() => onOpenSftp(activeSession)}>
                       <Folder size={13} /> SFTP
                     </button>
+                )}
+                {(activeSession.protocol === 'ssh' || activeSession.protocol === 'local') && (
                     <button type="button" className="btn btn-sm" onClick={() => onOpenMonitor(activeSession)}>
                       <Activity size={13} /> 设备看板
                     </button>
-                  </>
                 )}
                 <button type="button" className="btn btn-sm btn-danger" onClick={() => onDisconnect(activeSession)}>
                   <Unplug size={13} /> 断开连接

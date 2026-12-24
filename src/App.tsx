@@ -27,7 +27,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react'
-import { MONITOR_COMMAND, parseMonitor } from './core/monitor.ts'
+import { MONITOR_COMMAND, parseMonitor, type Metrics } from './core/monitor.ts'
 import { canUseRdpPassword, sameRdpLogin, type RdpCredentials } from './core/rdpLogin.ts'
 import { evaluateAlertRules, type AlertTracker, type ImportPreviewItem } from './core/advancedOps.ts'
 import { TERMINAL_COLOR_SCHEMES } from './core/termHighlight.ts'
@@ -86,6 +86,8 @@ import { TerminalView } from './views/TerminalView.tsx'
 import { GlobalSearchModal, ToolsHubView, type ToolNavTarget } from './views/ToolsHubView.tsx'
 import { TunnelsView } from './views/TunnelsView.tsx'
 import { BatchImportExportView, WorkspacesView } from './views/WorkspaceImportView.tsx'
+
+const LOCAL_MAC_ID = 'local-mac'
 
 function buildDemoSessionTabs(): SessionTab[] {
   const mkWave = (vals: number[]) =>
@@ -210,7 +212,7 @@ export function App() {
   const [sftpDirs, setSftpDirs] = useState<Record<string, string>>({})
   const manualDisconnectRef = useRef<Set<string>>(new Set())
   const reconnectTimersRef = useRef<Map<string, ReturnType<typeof setInterval>>>(new Map())
-  const sampleSessionMetricsRef = useRef<(tabId: string) => Promise<void>>(async () => {})
+  const pendingSamples = useRef(new Set<string>())
   const inputLineBufRef = useRef<Map<string, string>>(new Map())
   const alertTrackersRef = useRef<Map<string, AlertTracker>>(new Map())
   const storeRef = useRef(store)
@@ -254,6 +256,13 @@ export function App() {
   const [rdpReconnectNonces, setRdpReconnectNonces] = useState<Record<string, number>>({})
   const tabsRef = useRef<SessionTab[]>(tabs)
   tabsRef.current = tabs
+  const activeTab = tabs.find(t => t.tabId === activeTabId) || null
+  const canOpenLocal = storeLoaded && bridge.isDesktop && appInfo?.platform === 'darwin' && !store.preferences.demoMode
+  const localTab = tabs.find(t => t.protocol === 'local')
+  const localRuntimeId = localTab?.runtimeId
+  const monitorTabs = tabs.filter(t => t.kind === 'session' && (t.protocol === 'ssh' || t.protocol === 'local'))
+  const selectedMonitor = monitorTabs.find(t => t.tabId === activeTab?.boundSessionTabId)
+    || monitorTabs.find(t => t.status === 'connected') || monitorTabs[0]
 
   const consumeRdpPendingSecret = useCallback((tabId: string) => {
     const val = rdpPendingSecretRef.current.get(tabId) || null
@@ -460,6 +469,41 @@ export function App() {
     }
   }, [])
 
+  function openLocalTerminal(showMonitor = false) {
+    if (!canOpenLocal) return
+    if (!localTab?.runtimeId) {
+      const next: SessionTab = {
+        tabId: LOCAL_MAC_ID, kind: 'session', protocol: 'local', title: '本机终端',
+        runtimeId: `local-${crypto.randomUUID()}`, status: 'connecting',
+      }
+      manualDisconnectRef.current.delete(LOCAL_MAC_ID)
+      setTabs(prev => prev.some(t => t.tabId === LOCAL_MAC_ID)
+        ? prev.map(t => t.tabId === LOCAL_MAC_ID ? next : t)
+        : [...prev, next])
+    }
+    if (showMonitor) {
+      openWorkspaceTab('monitor', LOCAL_MAC_ID)
+    } else {
+      setActiveTabId(LOCAL_MAC_ID)
+      setActiveNav('terminal')
+      if (activeTabId === LOCAL_MAC_ID) termApiRef.current.get(LOCAL_MAC_ID)?.focus()
+    }
+  }
+
+  // Start only after xterm and the event listener can route the first prompt.
+  useEffect(() => {
+    if (!localRuntimeId) return
+    const size = termApiRef.current.get(LOCAL_MAC_ID)?.getSize() || { cols: 80, rows: 24 }
+    const apply = (patch: Partial<SessionTab>) => setTabs(prev =>
+      prev.map(t => t.runtimeId === localRuntimeId ? { ...t, ...patch } : t))
+    void bridge.openLocalTerminal(localRuntimeId, size.cols, size.rows)
+      .then(info => apply({ ...info, status: 'connected', connectedAt: formatTimestamp() }))
+      .catch(err => apply({
+        runtimeId: undefined, status: 'unreachable', errorStage: 'runtime',
+        errorMessage: err instanceof Error ? err.message : String(err),
+      }))
+  }, [localRuntimeId])
+
   const clearReconnectTimer = useCallback((tabId: string) => {
     const timer = reconnectTimersRef.current.get(tabId)
     if (timer) {
@@ -604,9 +648,6 @@ export function App() {
 
       writeToTerminalTab(tabId, `\r\n\x1b[32m[WYL Ops] 已重新建立会话连接（第 ${attemptNumber} 次，未重放历史命令）\x1b[0m\r\n`)
       addNotification('green', `会话已重连 · ${profile.name}`, `第 ${attemptNumber} 次重连成功（不会重放历史命令）`)
-      if (profile.protocol === 'ssh') {
-        setTimeout(() => void sampleSessionMetricsRef.current(tabId), 300)
-      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       const isFingerprint = /指纹|Host key|未信任/i.test(msg)
@@ -701,7 +742,7 @@ export function App() {
           // R34: Trigger cancellable exponential-backoff auto-reconnect only for unexpected drops
           const prefs = storeRef.current.preferences
           const maxRetries = Math.max(0, prefs.autoReconnectMaxRetries || 0)
-          if (!wasManual && !prefs.demoMode && maxRetries > 0) {
+          if (target.protocol !== 'local' && !wasManual && !prefs.demoMode && maxRetries > 0) {
             const prof = storeRef.current.profiles.find(p => p.id === target.profileId)
             const canAutoAuth = prof && (prof.protocol === 'telnet' || prof.hasSavedSecret || (prof.auth === 'key' && Boolean(prof.keyPath)))
             if (prof && canAutoAuth) {
@@ -724,15 +765,25 @@ export function App() {
     })
   }, [writeToTerminalTab, addNotification, scheduleAutoReconnect])
 
-  // Real Linux /proc monitoring sampler per connected SSH session (F05)
-  const sampleSessionMetrics = useCallback(async (tabId: string) => {
+  // Keep local sampling independent of the PTY and the SSH exec channel.
+  const sampleSessionMetrics = useCallback(async (tabId: string, manual = false) => {
     const tab = tabsRef.current.find(t => t.tabId === tabId)
-    if (!tab || tab.kind !== 'session' || tab.protocol !== 'ssh' || tab.status !== 'connected' || !tab.runtimeId) return
-    if (store.preferences.demoMode) return
+    if (!tab || (tab.protocol !== 'ssh' && tab.protocol !== 'local') || tab.status !== 'connected' || !tab.runtimeId) return
+    const id = tab.runtimeId
+    if (storeRef.current.preferences.demoMode || (tab.monitorPaused && !manual) || pendingSamples.current.has(id)) return
+    const stillActive = () => tabsRef.current.some(t =>
+      t.runtimeId === id && t.status === 'connected' && (manual || !t.monitorPaused))
+    pendingSamples.current.add(id)
     try {
-      const res = await bridge.exec(tab.runtimeId, MONITOR_COMMAND, 15_000)
-      if (res.code !== 0) throw new Error(res.stderr.trim() || '采集命令返回失败')
-      const metrics = parseMonitor(res.stdout)
+      let metrics: Metrics
+      if (tab.protocol === 'local') {
+        metrics = await bridge.localMetrics(id)
+      } else {
+        const res = await bridge.exec(id, MONITOR_COMMAND, 15_000)
+        if (res.code !== 0) throw new Error(res.stderr.trim() || '采集命令返回失败')
+        metrics = parseMonitor(res.stdout)
+      }
+      if (!stillActive()) return
       const memPct = metrics.memoryTotal && metrics.memoryUsed !== null
         ? Math.round((metrics.memoryUsed / metrics.memoryTotal) * 100)
         : null
@@ -750,7 +801,7 @@ export function App() {
       }
       setTabs(prev =>
         prev.map(t =>
-          t.tabId === tabId
+          t.runtimeId === id
             ? {
                 ...t,
                 metrics,
@@ -790,34 +841,31 @@ export function App() {
         }
       }
     } catch (err) {
+      if (!stillActive()) return
       const msg = err instanceof Error ? err.message : String(err)
       setTabs(prev =>
         prev.map(t =>
-          t.tabId === tabId
+          t.runtimeId === id
             ? { ...t, monitorError: msg }
             : t,
         ),
       )
+    } finally {
+      pendingSamples.current.delete(id)
     }
-  }, [store.preferences.demoMode])
+  }, [addNotification])
 
-  sampleSessionMetricsRef.current = sampleSessionMetrics
-
-  // Periodic polling ONLY for currently active/visible SSH session or open monitor view
+  // The dashboard and its polling timer must always point at the same session.
+  const monitored = activeTab?.kind === 'monitor' ? selectedMonitor : monitorTabs.find(t => t.tabId === activeTabId)
+  const sampledTabId = monitored?.status === 'connected' && !monitored.monitorPaused ? monitored.tabId : undefined
   useEffect(() => {
-    if (store.preferences.demoMode) return
+    if (!sampledTabId || store.preferences.demoMode) return
     const ms = Math.max(3, store.preferences.monitorIntervalSec || 5) * 1000
-    const timer = setInterval(() => {
-      const active = tabsRef.current.find(t => t.tabId === activeTabId)
-      if (active?.kind === 'session' && active.protocol === 'ssh' && active.status === 'connected' && !active.monitorPaused) {
-        void sampleSessionMetrics(active.tabId)
-      } else if (active?.kind === 'monitor') {
-        const connected = tabsRef.current.filter(t => t.kind === 'session' && t.protocol === 'ssh' && t.status === 'connected' && !t.monitorPaused)
-        if (connected[0]) void sampleSessionMetrics(connected[0].tabId)
-      }
-    }, ms)
+    const sample = () => void sampleSessionMetrics(sampledTabId)
+    sample()
+    const timer = setInterval(sample, ms)
     return () => clearInterval(timer)
-  }, [activeTabId, store.preferences.monitorIntervalSec, store.preferences.demoMode, sampleSessionMetrics])
+  }, [sampledTabId, monitored?.runtimeId, store.preferences.monitorIntervalSec, store.preferences.demoMode, sampleSessionMetrics])
 
   function workspaceTitle(kind: SessionTab['kind']): string {
     const map: Record<SessionTab['kind'], string> = {
@@ -1076,10 +1124,6 @@ export function App() {
         }))
       }
 
-      if (effectiveProfile.protocol === 'ssh') {
-        // Trigger initial real /proc metric sample
-        setTimeout(() => void sampleSessionMetrics(tabId), 300)
-      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       const isFingerprint = /指纹|Host key|未信任/i.test(msg)
@@ -1169,7 +1213,7 @@ export function App() {
     clearReconnectTimer(tab.tabId)
     activeMacroRecordingsRef.current.delete(tab.tabId)
     setMacroRecordingTabIds(prev => prev.filter(id => id !== tab.tabId))
-    if (tab.kind === 'session' && tab.status === 'connected') {
+    if (tab.kind === 'session' && (tab.status === 'connected' || (tab.protocol === 'local' && tab.runtimeId))) {
       void disconnectTab(tab, true)
     } else {
       manualDisconnectRef.current.delete(tab.tabId)
@@ -1326,6 +1370,11 @@ export function App() {
   // R06 Opt-in local command history + R07 interactive macro capture on Enter (strictly excludes password/token lines)
   function captureTerminalInput(tabId: string, data: string) {
     const target = tabsRef.current.find(x => x.tabId === tabId)
+    // A PTY may be requesting a password with echo disabled. Never buffer local input.
+    if (target?.protocol === 'local') {
+      if (target.runtimeId && target.status === 'connected') void bridge.write(target.runtimeId, data).catch(() => {})
+      return
+    }
     if (target?.runtimeId) void bridge.write(target.runtimeId, data)
     const macroRec = activeMacroRecordingsRef.current.get(tabId)
     if (!target || (!storeRef.current.preferences.saveSessionHistory && !macroRec)) return
@@ -1435,6 +1484,7 @@ export function App() {
         })
       })
     } else {
+      if (localRuntimeId) void bridge.close(localRuntimeId).catch(() => {})
       const demo = createDemoStore()
       const demoTabs = buildDemoSessionTabs()
       setStore(demo)
@@ -1455,7 +1505,6 @@ export function App() {
     }
   }
 
-  const activeTab = tabs.find(t => t.tabId === activeTabId) || null
   const activeProfile = activeTab?.profileId ? store.profiles.find(p => p.id === activeTab.profileId) : undefined
   const activeProject = store.projects.find(p => p.id === deployState.projectId) || store.projects[0] || null
   const unreadNotifCount = notifications.filter(n => !n.read).length
@@ -1622,7 +1671,7 @@ export function App() {
             {([
               ['terminal', '终端', SquareTerminal, () => {
                 setActiveNav('terminal')
-                const firstSess = tabs.find(t => t.kind === 'session')
+                const firstSess = activeTab?.kind === 'monitor' ? selectedMonitor : tabs.find(t => t.kind === 'session')
                 setActiveTabId(firstSess ? firstSess.tabId : 'sessions-home')
               }],
               ['project', '项目', Layers, () => openWorkspaceTab('project')],
@@ -1695,6 +1744,22 @@ export function App() {
             </div>
 
             <div className="tree-scroll">
+              {canOpenLocal && (
+                <button
+                  type="button"
+                  className={`host-row ${activeTabId === LOCAL_MAC_ID ? 'selected' : ''}`}
+                  style={{ paddingLeft: 9, marginBottom: 8 }}
+                  onClick={() => openLocalTerminal()}
+                  title="打开这台 Mac 的终端和实时监控"
+                >
+                  <SquareTerminal size={17} className="green" />
+                  <div className="host-meta">
+                    <div className="host-name">本机终端</div>
+                    <div className="host-addr">这台 Mac · 实时监控</div>
+                  </div>
+                  <Dot tone={localTab?.status === 'connected' ? 'green' : localTab?.status === 'connecting' ? 'amber' : 'gray'} />
+                </button>
+              )}
               {store.groups.map(group => {
                 const hosts = filteredSidebarProfiles.filter(p => p.groupId === group.id)
                 const collapsed = !!collapsedGroups[group.id]
@@ -1875,6 +1940,7 @@ export function App() {
                         if (target?.runtimeId) void bridge.resize(target.runtimeId, cols, rows)
                       }}
                       onReconnect={t => {
+                        if (t.protocol === 'local') return openLocalTerminal()
                         clearReconnectTimer(t.tabId)
                         manualDisconnectRef.current.delete(t.tabId)
                         const p = store.profiles.find(x => x.id === t.profileId)
@@ -1902,7 +1968,7 @@ export function App() {
                       onOpenNotes={() => { setCmdInitMode('notes'); openWorkspaceTab('book') }}
                       onOpenCustomCommands={() => { setCmdInitMode('custom'); openWorkspaceTab('book') }}
                       onOpenTelnetNew={() => setConnectModal({ mode: 'new', initialProtocol: 'telnet' })}
-                      onRefreshMetrics={tid => void sampleSessionMetrics(tid)}
+                      onRefreshMetrics={tid => void sampleSessionMetrics(tid, true)}
                       onToggleMonitorPause={tid =>
                         setTabs(prev => prev.map(x => (x.tabId === tid ? { ...x, monitorPaused: !x.monitorPaused } : x)))
                       }
@@ -1917,6 +1983,7 @@ export function App() {
           {/* Sessions Home View */}
           {activeTabId === 'sessions-home' && (
             <SessionsView
+              onOpenLocal={canOpenLocal ? () => openLocalTerminal() : undefined}
               groups={store.groups}
               profiles={store.profiles}
               sessionTabs={tabs}
@@ -2048,14 +2115,17 @@ export function App() {
           {/* Full Device Monitor View (F05 + R18/R19/R20) */}
           {activeTab?.kind === 'monitor' && (
             <MonitorView
-              sessionTabs={tabs}
+              key={selectedMonitor?.tabId}
+              sessionTabs={monitorTabs}
+              selectedSession={selectedMonitor}
+              onSelectSession={tid => updateSessionTab(activeTab.tabId, { boundSessionTabId: tid })}
+              onOpenLocalMonitor={canOpenLocal ? () => openLocalTerminal(true) : undefined}
               profiles={store.profiles}
               groups={store.groups}
               alertRules={store.alertRules}
               alertEvents={store.alertEvents}
-              initialSessionTabId={activeTab.boundSessionTabId}
               demoMode={store.preferences.demoMode}
-              onRefresh={tid => void sampleSessionMetrics(tid)}
+              onRefresh={tid => void sampleSessionMetrics(tid, true)}
               onTogglePause={tid =>
                 setTabs(prev => prev.map(x => (x.tabId === tid ? { ...x, monitorPaused: !x.monitorPaused } : x)))
               }
@@ -2307,7 +2377,7 @@ export function App() {
               <>
                 <Dot tone={activeTab.status === 'connected' ? 'green' : activeTab.status === 'connecting' ? 'amber' : 'gray'} />
                 <span>{activeTab.status === 'connected' ? '已连接' : activeTab.status === 'connecting' ? '正在连接' : '未连接'}</span>
-                <span className="dim">{(activeTab.protocol || 'ssh').toUpperCase()}</span>
+                <span className="dim">{activeTab.protocol === 'local' ? 'macOS' : (activeTab.protocol || 'ssh').toUpperCase()}</span>
                 <span className="mono dim">
                   {activeProfile ? `${activeProfile.username ? `${activeProfile.username}@` : ''}${activeProfile.host}:${activeProfile.port}` : activeTab.title}
                 </span>

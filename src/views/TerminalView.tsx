@@ -147,6 +147,7 @@ export function TerminalView(props: Props) {
     onRegisterTerminal,
   } = props
 
+  const isLocal = tab.protocol === 'local'
   const mountRef = useRef<HTMLDivElement | null>(null)
   const termRef = useRef<Terminal | null>(null)
   const fitRef = useRef<FitAddon | null>(null)
@@ -279,13 +280,19 @@ export function TerminalView(props: Props) {
     return () => clearTimeout(timer)
   }, [visible, inspectorOpen, focusMode, isNarrow, isSplitPane, tab.tabId, tab.status, tab.runtimeId])
 
+  // A second visible pane must never take input intended for the active terminal.
+  useEffect(() => {
+    if (isLocal && visible && !isSplitPane && tab.status === 'connected') termRef.current?.focus()
+  }, [isLocal, visible, isSplitPane, tab.status, tab.runtimeId])
+
   const isProd = group?.envKind === 'prod'
   const effectiveProto = tab.protocol || profile?.protocol || 'ssh'
   const isTelnet = effectiveProto === 'telnet'
   const isSerial = effectiveProto === 'serial'
   const isBluetooth = effectiveProto === 'bluetooth'
-  const isNonSsh = effectiveProto !== 'ssh'
-  const showInspector = !isMobile && !isNonSsh && !isSplitPane && inspectorOpen && !focusMode
+  const isSsh = effectiveProto === 'ssh'
+  const canInspect = isSsh || isLocal
+  const showInspector = !isMobile && canInspect && !isSplitPane && inspectorOpen && !focusMode
   const metrics = tab.metrics
   const history = tab.metricsHistory || []
 
@@ -300,6 +307,7 @@ export function TerminalView(props: Props) {
   }, [hostHistory, historySearch])
 
   const completionCandidates = useMemo(() => {
+    if (isLocal) return []
     const items: Array<{ id: string; source: '历史' | '自定义' | '笔记'; label: string; cmd: string }> = []
     const seen = new Set<string>()
     if (preferences.enableHistoryCompletion) {
@@ -325,7 +333,7 @@ export function TerminalView(props: Props) {
     const q = completionQuery.trim().toLowerCase()
     if (!q) return items.slice(0, 10)
     return items.filter(x => x.cmd.toLowerCase().includes(q) || x.label.toLowerCase().includes(q)).slice(0, 12)
-  }, [commandHistory, customCommands, completionQuery, preferences.enableHistoryCompletion])
+  }, [isLocal, commandHistory, customCommands, completionQuery, preferences.enableHistoryCompletion])
 
   function insertOnlyWithoutRun(cmd: string) {
     if (tab.status === 'connected' || demoMode) {
@@ -343,7 +351,8 @@ export function TerminalView(props: Props) {
     ? Math.round((metrics.diskUsed / metrics.diskTotal) * 100)
     : null
 
-  const osDisplay = metrics?.os || (demoMode ? profile?.demoOs : '') || '未知'
+  const osDisplay = metrics?.os || (isLocal ? 'macOS' : demoMode ? profile?.demoOs : '') || '未知'
+  const localIdentity = [tab.localUser, tab.localShell].filter(Boolean).join(' · ') || '这台 Mac'
 
   function sendSoftKey(key: string) {
     if (key === 'Ctrl') {
@@ -379,7 +388,9 @@ export function TerminalView(props: Props) {
         <div className="term-toolbar" style={isSplitPane ? { padding: '0 10px', gap: 6 } : undefined}>
           <div className="term-toolbar-group" style={{ minWidth: 0, overflow: 'hidden', gap: isSplitPane ? 6 : undefined }}>
             {group && !isSplitPane && <Tag tone={envTone(group.envKind)}>{envLabel(group.envKind)}</Tag>}
-            {isTelnet ? (
+            {isLocal ? (
+              <Tag tone="blue">本机</Tag>
+            ) : isTelnet ? (
               <Tag tone="amber">明文 Telnet</Tag>
             ) : isSerial ? (
               <Tag tone="blue">USB 串口 · {profile?.serialBaud || 115200}</Tag>
@@ -391,7 +402,7 @@ export function TerminalView(props: Props) {
               <Dot tone={tab.status === 'connected' ? 'green' : tab.status === 'connecting' ? 'amber' : 'red'} />
             )}
             <span className="mono" style={{ fontSize: 13, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {isSplitPane
+              {isLocal ? localIdentity : isSplitPane
                 ? (profile?.name || tab.title)
                 : isSerial || isBluetooth
                   ? (profile?.host || tab.title)
@@ -399,15 +410,15 @@ export function TerminalView(props: Props) {
                     ? `${profile?.host || tab.title}:${profile?.port ?? 23}`
                     : `${profile?.username || 'user'}@${profile?.host || tab.title}${profile?.port && profile.port !== 22 ? `:${profile.port}` : ''}`}
             </span>
-            {!isSplitPane && tab.status === 'connected' && <Tag tone="green">已连接</Tag>}
-            {!isSplitPane && tab.status === 'connecting' && <Tag tone="amber">连接中</Tag>}
-            {!isSplitPane && tab.status === 'disconnected' && <Tag tone="gray">已断开</Tag>}
-            {!isSplitPane && tab.status === 'auth_failed' && <Tag tone="red">认证失败</Tag>}
-            {!isSplitPane && tab.status === 'unreachable' && <Tag tone="red">连接失败</Tag>}
+            {!isSplitPane && tab.status === 'connected' && <Tag tone="green">{isLocal ? '运行中' : '已连接'}</Tag>}
+            {!isSplitPane && tab.status === 'connecting' && <Tag tone="amber">{isLocal ? '启动中' : '连接中'}</Tag>}
+            {!isSplitPane && tab.status === 'disconnected' && <Tag tone="gray">{isLocal ? '已退出' : '已断开'}</Tag>}
+            {!isSplitPane && !isLocal && tab.status === 'auth_failed' && <Tag tone="red">认证失败</Tag>}
+            {!isSplitPane && tab.status === 'unreachable' && <Tag tone="red">{isLocal ? '启动失败' : '连接失败'}</Tag>}
           </div>
 
           <div className="term-toolbar-group" style={{ flexShrink: 0, gap: isSplitPane ? 6 : undefined }}>
-            {!isMobile && !isNonSsh && (
+            {!isMobile && isSsh && (
               <>
                 <button type="button" className="term-action-link" onClick={() => onOpenSftp(tab)} disabled={tab.status !== 'connected' && !demoMode}>
                   <Folder size={14} /> SFTP
@@ -456,7 +467,12 @@ export function TerminalView(props: Props) {
                 )}
               </>
             )}
-            {!isNonSsh && !isMobile && (
+            {isLocal && (
+              <button type="button" className="term-action-link" onClick={() => onOpenMonitorFull(tab)}>
+                <Activity size={15} /> 监控
+              </button>
+            )}
+            {canInspect && !isMobile && !(isLocal && isSplitPane) && (
               <button
                 type="button"
                 className="icon-btn"
@@ -467,7 +483,7 @@ export function TerminalView(props: Props) {
                 {showInspector ? <PanelRightClose size={16} /> : <PanelRightOpen size={16} />}
               </button>
             )}
-            {isMobile && !isNonSsh && (
+            {isMobile && isSsh && (
               <button type="button" className="icon-btn" aria-label="查看设备看板" onClick={() => onOpenMonitorFull(tab)}>
                 <Activity size={17} />
               </button>
@@ -476,16 +492,23 @@ export function TerminalView(props: Props) {
               <button type="button" className="icon-btn" title="断开当前会话" aria-label="断开当前会话" onClick={() => onDisconnect(tab)}>
                 <Unplug size={16} />
               </button>
-            ) : (
+            ) : isLocal && tab.status === 'connecting' ? null : (
               <button type="button" className="btn btn-sm btn-primary" onClick={() => onReconnect(tab)}>
-                <RotateCw size={13} /> 重新连接
+                <RotateCw size={13} /> {isLocal ? '重新打开' : '重新连接'}
               </button>
             )}
           </div>
         </div>
 
         {/* Status overlays for connecting / fingerprint blocked / failed / disconnected */}
-        {tab.status === 'connecting' && (
+        {isLocal && tab.status !== 'connecting' && tab.status !== 'connected' && (
+          <div style={{ padding: '12px 18px 0' }}>
+            <Notice tone={tab.status === 'disconnected' ? 'amber' : 'red'}>
+              {tab.errorMessage || (tab.status === 'disconnected' ? '本机终端已退出。' : '无法启动本机终端。')}
+            </Notice>
+          </div>
+        )}
+        {!isLocal && tab.status === 'connecting' && (
           <div style={{ padding: 20 }}>
             <StepBar steps={['解析地址', '建立连接', '核对指纹', '打开终端']} current={2} />
             <div style={{ marginTop: 14 }}>
@@ -496,7 +519,7 @@ export function TerminalView(props: Props) {
           </div>
         )}
 
-        {(tab.status === 'auth_failed' || tab.status === 'unreachable') && (
+        {!isLocal && (tab.status === 'auth_failed' || tab.status === 'unreachable') && (
           <div style={{ padding: '16px 20px' }} className="stack">
             <Notice tone="red">
               <div>
@@ -520,7 +543,7 @@ export function TerminalView(props: Props) {
           </div>
         )}
 
-        {tab.status === 'disconnected' && (
+        {!isLocal && tab.status === 'disconnected' && (
           <div style={{ padding: '12px 18px 0' }}>
             <Notice tone="amber">
               <div className="between" style={{ gap: 10 }}>
@@ -616,22 +639,28 @@ export function TerminalView(props: Props) {
         ) : (
           <div className="term-footer-tools">
             <div className="row-nowrap" style={{ gap: 6, overflow: 'hidden' }}>
-              <button type="button" className="term-action-link" onClick={onOpenNotes}>
-                <BookOpen size={14} /> 笔记
-              </button>
-              <span className="term-divider">│</span>
-              <button type="button" className="term-action-link" onClick={onOpenCustomCommands}>
-                <CodeXml size={14} /> 指令
-              </button>
-              <span className="term-divider">│</span>
-              <button type="button" className={`term-action-link ${completionOpen ? 'green' : ''}`} onClick={() => setCompletionOpen(v => !v)}>
-                <Sparkles size={14} /> 补全
-              </button>
-              <span className="term-divider">│</span>
-              <button type="button" className="term-action-link" onClick={() => setHistoryOpen(true)}>
-                <History size={14} /> 历史
-              </button>
-              {onToggleMacroRecording && !isNonSsh && (
+              {isLocal ? (
+                <span className="row-nowrap"><SquareTerminal size={14} /> 本机终端</span>
+              ) : (
+                <>
+                  <button type="button" className="term-action-link" onClick={onOpenNotes}>
+                    <BookOpen size={14} /> 笔记
+                  </button>
+                  <span className="term-divider">│</span>
+                  <button type="button" className="term-action-link" onClick={onOpenCustomCommands}>
+                    <CodeXml size={14} /> 指令
+                  </button>
+                  <span className="term-divider">│</span>
+                  <button type="button" className={`term-action-link ${completionOpen ? 'green' : ''}`} onClick={() => setCompletionOpen(v => !v)}>
+                    <Sparkles size={14} /> 补全
+                  </button>
+                  <span className="term-divider">│</span>
+                  <button type="button" className="term-action-link" onClick={() => setHistoryOpen(true)}>
+                    <History size={14} /> 历史
+                  </button>
+                </>
+              )}
+              {onToggleMacroRecording && isSsh && (
                 <>
                   <span className="term-divider">│</span>
                   <button
@@ -698,7 +727,7 @@ export function TerminalView(props: Props) {
       {showInspector && (
         <aside className="compact-inspector" aria-label="右侧设备看板">
           <div className="inspector-head">
-            <span className="inspector-title">设备看板</span>
+            <span className="inspector-title">{isLocal ? '本机监控' : '设备看板'}</span>
             <div className="row" style={{ gap: 6 }}>
               <Dot tone={tab.status === 'connected' && !tab.monitorPaused ? 'green' : 'amber'} />
               <span className="dim" style={{ fontSize: 12 }}>
@@ -710,6 +739,7 @@ export function TerminalView(props: Props) {
                 style={{ width: 26, height: 26 }}
                 title="手动刷新指标"
                 aria-label="手动刷新指标"
+                disabled={isLocal && tab.status !== 'connected'}
                 onClick={() => onRefreshMetrics(tab.tabId)}
               >
                 <RefreshCw size={14} />
@@ -720,6 +750,7 @@ export function TerminalView(props: Props) {
                 style={{ width: 26, height: 26 }}
                 title={tab.monitorPaused ? '继续采集' : '暂停采集'}
                 aria-label={tab.monitorPaused ? '继续采集' : '暂停采集'}
+                disabled={isLocal && tab.status !== 'connected'}
                 onClick={() => onToggleMonitorPause(tab.tabId)}
               >
                 {tab.monitorPaused ? <Play size={14} /> : <Pause size={14} />}
@@ -739,7 +770,7 @@ export function TerminalView(props: Props) {
 
           <div className="mini-os-box">
             <div className="host-logo-box">
-              <Server size={20} />
+              {isLocal ? <SquareTerminal size={20} /> : <Server size={20} />}
             </div>
             <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{ fontWeight: 610, fontSize: 15, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
@@ -789,6 +820,12 @@ export function TerminalView(props: Props) {
               <b className="blue">{memPct !== null ? `${memPct}%` : '不可用'}</b>
             </div>
             <SparkChart values={history.map(p => p.memPct)} tone="blue" height={38} maxHint={100} />
+            {isLocal && metrics?.memoryTotal && metrics.memoryUsed !== null && (
+              <div className="between dim" style={{ fontSize: 12 }}>
+                <span>已用 / 总量</span>
+                <span className="mono">{formatBytes(metrics.memoryUsed)} / {formatBytes(metrics.memoryTotal)}</span>
+              </div>
+            )}
           </div>
 
           <div className="spark-section">
@@ -798,7 +835,7 @@ export function TerminalView(props: Props) {
             </div>
             <ProgressBar value={diskPct} tone="amber" />
             <div className="between" style={{ fontSize: 12 }}>
-              <span className="dim">根分区 /</span>
+              <span className="dim" title={isLocal ? '按 APFS 共享空间统计' : undefined}>{isLocal ? '系统盘' : '根分区 /'}</span>
               <span className="mono dim">
                 {metrics?.diskUsed !== null && metrics?.diskTotal
                   ? `${formatBytes(metrics.diskUsed)} / ${formatBytes(metrics.diskTotal)}`
@@ -819,7 +856,7 @@ export function TerminalView(props: Props) {
             </div>
           </div>
 
-          <div className="spark-section" style={{ marginTop: 'auto', paddingBottom: 0 }}>
+          {!isLocal && <div className="spark-section" style={{ marginTop: 'auto', paddingBottom: 0 }}>
             <b style={{ fontSize: 13.5 }}>常用工具</b>
             <div className="quick-tools-grid">
               <button type="button" className="btn" onClick={() => onOpenDiagnostics(tab.tabId, 'ping')}>
@@ -841,7 +878,7 @@ export function TerminalView(props: Props) {
                 <Waypoints size={14} /> 隧道
               </button>
             </div>
-          </div>
+          </div>}
         </aside>
       )}
 

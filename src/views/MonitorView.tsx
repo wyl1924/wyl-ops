@@ -13,6 +13,7 @@ import {
   Play,
   Plus,
   RefreshCw,
+  Terminal,
   Trash2,
 } from 'lucide-react'
 import { buildDetailedMonitorCommand, parseDetailedMonitor } from '../core/advancedOps.ts'
@@ -35,7 +36,9 @@ interface Props {
   groups: HostGroup[]
   alertRules: AlertRule[]
   alertEvents: AlertEvent[]
-  initialSessionTabId?: string
+  selectedSession?: SessionTab
+  onSelectSession: (tabId: string) => void
+  onOpenLocalMonitor?: () => void
   demoMode: boolean
   onRefresh: (tabId: string) => void
   onTogglePause: (tabId: string) => void
@@ -47,8 +50,19 @@ interface Props {
 const METRIC_LABELS: Record<AlertMetricKey, { name: string; unit: string }> = {
   cpu: { name: 'CPU 使用率', unit: '%' },
   memPct: { name: '内存使用率', unit: '%' },
-  diskPct: { name: '根分区占用', unit: '%' },
+  diskPct: { name: '系统盘占用', unit: '%' },
   rxMbps: { name: '网卡入站流量', unit: 'MB/s' },
+}
+
+function sessionStatus(tab: SessionTab) {
+  if (tab.protocol === 'local') {
+    if (tab.status === 'connected') return '已打开'
+    if (tab.status === 'connecting') return '打开中'
+    if (tab.status === 'unreachable') return '打开失败'
+    return '已退出'
+  }
+  if (tab.status === 'connecting') return '连接中'
+  return tab.status === 'connected' ? '已连接' : '已断开'
 }
 
 export function MonitorView({
@@ -57,7 +71,9 @@ export function MonitorView({
   groups,
   alertRules,
   alertEvents,
-  initialSessionTabId,
+  selectedSession: tab,
+  onSelectSession,
+  onOpenLocalMonitor,
   demoMode,
   onRefresh,
   onTogglePause,
@@ -65,8 +81,7 @@ export function MonitorView({
   onDeleteAlertRule,
   onClearAlertEvents,
 }: Props) {
-  const sshTabs = sessionTabs.filter(t => t.kind === 'session' && t.protocol === 'ssh')
-  const [selectedTabId, setSelectedTabId] = useState(initialSessionTabId || sshTabs[0]?.tabId || '')
+  const isLocal = tab?.protocol === 'local'
   const [subTab, setSubTab] = useState<'overview' | 'sysinfo' | 'cpu' | 'mem' | 'disk' | 'net' | 'alerts'>('overview')
   const [detailSnap, setDetailSnap] = useState<DetailedMonitorSnapshot | null>(null)
   const [detailBusy, setDetailBusy] = useState(false)
@@ -77,14 +92,19 @@ export function MonitorView({
   const [newRuleThreshold, setNewRuleThreshold] = useState('85')
   const [newRuleRecovery, setNewRuleRecovery] = useState('75')
   const [newRuleDuration, setNewRuleDuration] = useState('30')
-  const [newRuleScopeAll, setNewRuleScopeAll] = useState(true)
+  const [newRuleScopeAll, setNewRuleScopeAll] = useState(!isLocal)
 
-  const tab = sshTabs.find(t => t.tabId === selectedTabId) || sshTabs[0] || null
   const profile = profiles.find(p => p.id === tab?.profileId)
   const group = groups.find(g => g.id === profile?.groupId)
+  const localActive = sessionTabs.some(t => t.protocol === 'local' && (t.status === 'connected' || t.status === 'connecting'))
+  const openLocalButton = onOpenLocalMonitor && !demoMode && !localActive && (
+    <button type="button" className={tab ? 'btn' : 'btn btn-primary'} onClick={onOpenLocalMonitor}>
+      <Terminal size={15} /> 打开本机终端并监控
+    </button>
+  )
 
   async function probeDetailedMetrics() {
-    if (!tab) return
+    if (tab?.protocol !== 'ssh') return
     if (demoMode) {
       setDetailSnap({
         mounts: [
@@ -104,7 +124,7 @@ export function MonitorView({
       })
       return
     }
-    if (!tab.runtimeId) return
+    if (!tab.runtimeId || tab.status !== 'connected') return
     setDetailErr('')
     setDetailBusy(true)
     try {
@@ -121,10 +141,10 @@ export function MonitorView({
     const th = Number(newRuleThreshold)
     const rec = Number(newRuleRecovery)
     const dur = Math.max(0, Number(newRuleDuration) || 0)
-    if (!Number.isFinite(th) || th <= 0) return
+    if (!tab || !Number.isFinite(th) || th <= 0) return
     onSaveAlertRule({
       id: uid('rule'),
-      hostId: newRuleScopeAll ? '' : (profile?.id || ''),
+      hostId: newRuleScopeAll ? '' : (tab.profileId || tab.tabId),
       metric: newRuleMetric,
       threshold: th,
       recoveryThreshold: Number.isFinite(rec) && rec < th ? rec : Math.max(0, th - 5),
@@ -140,10 +160,13 @@ export function MonitorView({
         <div className="page-head">
           <div>
             <h1 className="page-title">设备监控 · 实时看板</h1>
-            <div className="page-hint">基于当前 SSH 会话按需读取 Linux /proc，无需远端常驻代理</div>
+            <div className="page-hint">查看 CPU、内存、磁盘空间和网络速率。</div>
           </div>
+          {openLocalButton}
         </div>
-        <Notice tone="blue">当前无打开的 SSH 会话。连接 Linux 服务器后即可在此查看实时 CPU、内存、根分区与网络速率趋势。</Notice>
+        <Notice tone="blue">
+          {openLocalButton ? '打开本机终端即可监控这台 Mac，也可以通过 SSH 连接 Linux 服务器。' : '通过 SSH 连接 Linux 服务器后即可查看实时指标。'}
+        </Notice>
       </div>
     )
   }
@@ -153,7 +176,11 @@ export function MonitorView({
   const memPct = m?.memoryTotal && m.memoryUsed !== null ? Math.round((m.memoryUsed / m.memoryTotal) * 100) : null
   const diskPct = m?.diskTotal && m.diskUsed !== null ? Math.round((m.diskUsed / m.diskTotal) * 100) : null
   const diskAvail = m?.diskTotal && m.diskUsed !== null ? Math.max(0, m.diskTotal - m.diskUsed) : null
-  const osDisplay = m?.os || (demoMode ? profile?.demoOs : '') || '未知'
+  const osDisplay = m?.os || (isLocal ? 'macOS' : demoMode ? profile?.demoOs : '') || '未知'
+  const connected = tab.status === 'connected'
+  const live = connected && !tab.monitorPaused
+  const deviceName = isLocal ? '这台 Mac' : profile?.name || tab.title
+  const address = isLocal ? m?.hostname : profile?.host
 
   return (
     <div className="work-scroll">
@@ -161,31 +188,35 @@ export function MonitorView({
         <div>
           <div className="row" style={{ gap: 10 }}>
             <h1 className="page-title">实时看板</h1>
+            {isLocal && <Tag tone="blue">这台 Mac</Tag>}
             {group && <Tag tone={envTone(group.envKind)}>{envLabel(group.envKind)}</Tag>}
-            <Tag tone={tab.status === 'connected' ? 'green' : 'amber'}>
-              {tab.status === 'connected' ? (tab.monitorPaused ? '已暂停' : '采集中') : '会话已断开'}
+            <Tag tone={live ? 'green' : 'amber'}>
+              {connected ? (tab.monitorPaused ? '已暂停' : '采集中') : sessionStatus(tab)}
             </Tag>
           </div>
           <div className="page-hint">
-            {profile?.name || tab.title} · <span className="mono">{profile?.host}</span> · 系统：{osDisplay} · 最后采样：{tab.lastSampleAt || '尚未采集'}
+            {!isLocal && <>{deviceName} · </>}{address && <span className="mono">{address} · </span>}
+            {osDisplay} · 最后采样 {tab.lastSampleAt || '尚未采集'}
           </div>
         </div>
         <div className="row">
+          {openLocalButton}
           <select
+            aria-label="监控设备"
             className="select-control"
             style={{ width: 'auto', minHeight: 34 }}
             value={tab.tabId}
-            onChange={e => setSelectedTabId(e.target.value)}
+            onChange={e => onSelectSession(e.target.value)}
           >
-            {sshTabs.map(s => (
-              <option key={s.tabId} value={s.tabId}>{s.title}（{s.status === 'connected' ? '已连接' : '已断开'}）</option>
+            {sessionTabs.map(s => (
+              <option key={s.tabId} value={s.tabId}>{s.title}（{sessionStatus(s)}）</option>
             ))}
           </select>
-          <button type="button" className="btn" onClick={() => onTogglePause(tab.tabId)}>
+          <button type="button" className="btn" disabled={!connected} onClick={() => onTogglePause(tab.tabId)}>
             {tab.monitorPaused ? <Play size={14} /> : <Pause size={14} />}
             {tab.monitorPaused ? '继续采集' : '暂停'}
           </button>
-          <button type="button" className="btn btn-primary" disabled={tab.status !== 'connected'} onClick={() => onRefresh(tab.tabId)}>
+          <button type="button" className="btn btn-primary" disabled={!connected} onClick={() => onRefresh(tab.tabId)}>
             <RefreshCw size={14} /> 手动刷新
           </button>
         </div>
@@ -196,14 +227,20 @@ export function MonitorView({
         <button type="button" className={`subtab-btn ${subTab === 'sysinfo' ? 'active' : ''}`} onClick={() => setSubTab('sysinfo')}>系统信息</button>
         <button type="button" className={`subtab-btn ${subTab === 'cpu' ? 'active' : ''}`} onClick={() => setSubTab('cpu')}>CPU 与负载</button>
         <button type="button" className={`subtab-btn ${subTab === 'mem' ? 'active' : ''}`} onClick={() => setSubTab('mem')}>内存分析</button>
-        <button type="button" className={`subtab-btn ${subTab === 'disk' ? 'active' : ''}`} onClick={() => { setSubTab('disk'); if (!detailSnap) void probeDetailedMetrics() }}>磁盘与 I/O</button>
-        <button type="button" className={`subtab-btn ${subTab === 'net' ? 'active' : ''}`} onClick={() => { setSubTab('net'); if (!detailSnap) void probeDetailedMetrics() }}>网卡细分</button>
+        {!isLocal && (
+          <>
+            <button type="button" className={`subtab-btn ${subTab === 'disk' ? 'active' : ''}`} onClick={() => { setSubTab('disk'); if (!detailSnap) void probeDetailedMetrics() }}>磁盘与 I/O</button>
+            <button type="button" className={`subtab-btn ${subTab === 'net' ? 'active' : ''}`} onClick={() => { setSubTab('net'); if (!detailSnap) void probeDetailedMetrics() }}>网卡细分</button>
+          </>
+        )}
         <button type="button" className={`subtab-btn ${subTab === 'alerts' ? 'active' : ''}`} onClick={() => setSubTab('alerts')}>自定义告警 ({alertRules.length})</button>
       </div>
 
-      {tab.status !== 'connected' && (
+      {!connected && tab.status !== 'connecting' && (
         <Notice tone="amber">
-          SSH 会话已断开，已自动停止指标刷新。下方仅保留最后一次有效采样（{tab.lastSampleAt || '无'}），缺失值不绘制为零。
+          {isLocal ? `本机终端${sessionStatus(tab)}` : 'SSH 会话已断开'}，监控已停止。
+          {tab.lastSampleAt && `下方保留 ${tab.lastSampleAt} 的采样数据。`}
+          {isLocal && tab.errorMessage}
         </Notice>
       )}
       {tab.monitorError && (
@@ -216,7 +253,7 @@ export function MonitorView({
             <div className="card stack">
               <div className="between">
                 <span className="card-title"><Cpu size={16} className="green" /> CPU</span>
-                <Tag tone="green">{tab.status === 'connected' && !tab.monitorPaused ? '实时' : '历史'}</Tag>
+                {m && <Tag tone={live ? 'green' : 'gray'}>{live ? '实时' : '历史'}</Tag>}
               </div>
               <div className="between">
                 <span className="metric-num green">{m?.cpu !== null && m?.cpu !== undefined ? `${m.cpu.toFixed(1)}%` : '不可用'}</span>
@@ -228,7 +265,7 @@ export function MonitorView({
             <div className="card stack">
               <div className="between">
                 <span className="card-title"><MemoryStick size={16} className="blue" /> 内存</span>
-                <Tag tone="blue">{memPct !== null ? `${memPct}%` : '不可用'}</Tag>
+                <Tag tone="blue">{isLocal ? '已用估算' : memPct !== null ? `${memPct}%` : '不可用'}</Tag>
               </div>
               <div className="between">
                 <span className="metric-num blue">{memPct !== null ? `${memPct}%` : '不可用'}</span>
@@ -253,8 +290,8 @@ export function MonitorView({
 
             <div className="card stack">
               <div className="between">
-                <span className="card-title"><HardDrive size={16} className="amber" /> 根分区</span>
-                <Tag tone="amber">挂载点 /</Tag>
+                <span className="card-title"><HardDrive size={16} className="amber" /> {isLocal ? '系统盘' : '根分区'}</span>
+                <Tag tone="amber">{isLocal ? 'APFS 共享空间' : '挂载点 /'}</Tag>
               </div>
               <div className="between">
                 <span className="metric-num amber">{diskPct !== null ? `${diskPct}%` : '不可用'}</span>
@@ -265,15 +302,19 @@ export function MonitorView({
               <ProgressBar value={diskPct} tone="amber" />
               <div className="pair-list">
                 <div className="pair-row"><span className="dim">可用空间</span><span className="mono">{formatBytes(diskAvail)}</span></div>
-                <div className="pair-row"><span className="dim">逻辑核数</span><span className="mono">{m?.cores ?? '不可用'}</span></div>
+                {isLocal ? (
+                  <div className="pair-row dim">已用空间按系统卷总容量减去可用空间计算。</div>
+                ) : (
+                  <div className="pair-row"><span className="dim">逻辑核数</span><span className="mono">{m?.cores ?? '不可用'}</span></div>
+                )}
               </div>
             </div>
           </div>
 
           <div className="between dim" style={{ fontSize: 12.5 }}>
-            <span>按当前会话独立管理采样数据，切换主机不会混用指标。</span>
+            <span>{isLocal ? '网络速率包含虚拟网卡，排除本机回环流量。' : '按当前会话独立管理采样数据，切换主机不会混用指标。'}</span>
             <span className="row" style={{ gap: 6 }}>
-              <Dot tone={tab.status === 'connected' && !tab.monitorPaused ? 'green' : 'gray'} />
+              <Dot tone={live ? 'green' : 'gray'} />
               最后采样 {tab.lastSampleAt || '尚未完成'}
             </span>
           </div>
@@ -301,23 +342,35 @@ export function MonitorView({
               <b>系统探测信息</b>
               <div className="pair-list">
                 <div className="pair-row"><span className="dim">主机名</span><span className="mono">{m?.hostname || '未知'}</span></div>
-                <div className="pair-row"><span className="dim">发行版</span><span>{osDisplay}</span></div>
+                <div className="pair-row"><span className="dim">{isLocal ? '系统版本' : '发行版'}</span><span>{osDisplay}</span></div>
                 <div className="pair-row"><span className="dim">内核版本</span><span className="mono">{m?.kernel || '未知'}</span></div>
                 <div className="pair-row"><span className="dim">CPU 架构</span><span className="mono">{m?.arch || '未知'}</span></div>
                 <div className="pair-row"><span className="dim">逻辑核数</span><span className="mono">{m?.cores ?? '未知'}</span></div>
               </div>
             </div>
-            <div className="card stack">
-              <b>连接信息</b>
-              <div className="pair-list">
-                <div className="pair-row"><span className="dim">会话名称</span><span>{profile?.name || tab.title}</span></div>
-                <div className="pair-row"><span className="dim">地址</span><span className="mono">{profile?.host}:{profile?.port}</span></div>
-                <div className="pair-row"><span className="dim">登录用户</span><span className="mono">{profile?.username}</span></div>
-                <div className="pair-row"><span className="dim">连接延迟</span><span className="mono">{tab.latencyMs ? `${tab.latencyMs} ms` : '未知'}</span></div>
+            {isLocal ? (
+              <div className="card stack">
+                <b>本机终端</b>
+                <div className="pair-list">
+                  <div className="pair-row"><span className="dim">状态</span><span>{sessionStatus(tab)}</span></div>
+                  <div className="pair-row"><span className="dim">当前用户</span><span className="mono">{tab.localUser || '未知'}</span></div>
+                  <div className="pair-row"><span className="dim">Shell</span><span className="mono">{tab.localShell || '未知'}</span></div>
+                  <div className="pair-row"><span className="dim">打开时间</span><span className="mono">{tab.connectedAt || '未知'}</span></div>
+                </div>
               </div>
-            </div>
+            ) : (
+              <div className="card stack">
+                <b>连接信息</b>
+                <div className="pair-list">
+                  <div className="pair-row"><span className="dim">会话名称</span><span>{profile?.name || tab.title}</span></div>
+                  <div className="pair-row"><span className="dim">地址</span><span className="mono">{profile?.host}:{profile?.port}</span></div>
+                  <div className="pair-row"><span className="dim">登录用户</span><span className="mono">{profile?.username}</span></div>
+                  <div className="pair-row"><span className="dim">连接延迟</span><span className="mono">{tab.latencyMs ? `${tab.latencyMs} ms` : '未知'}</span></div>
+                </div>
+              </div>
+            )}
           </div>
-          <Notice tone="blue">所有系统字段均以 SSH 实际探测结果为准，未取得字段统一显示「未知」，绝不按 IP 硬编码。</Notice>
+          {!isLocal && <Notice tone="blue">所有系统字段均以 SSH 实际探测结果为准，未取得字段统一显示「未知」，绝不按 IP 硬编码。</Notice>}
         </div>
       )}
 
@@ -345,13 +398,14 @@ export function MonitorView({
           </div>
           <div className="card stack">
             <b>内存占用率趋势</b>
+            {isLocal && <span className="dim">按匿名内存、不可换出的内存和压缩器实际占用量估算，排除文件缓存。</span>}
             <SparkChart values={history.map(p => p.memPct)} tone="blue" height={150} maxHint={100} />
           </div>
         </div>
       )}
 
       {/* R18: Per-Mountpoint Disk & Block Device I/O (UI-F05) */}
-      {subTab === 'disk' && (
+      {!isLocal && subTab === 'disk' && (
         <div className="stack">
           <div className="card between">
             <div>
@@ -413,7 +467,7 @@ export function MonitorView({
       )}
 
       {/* R20: Per-NIC Breakdown & Hide Virtual Interfaces (UI-F06) */}
-      {subTab === 'net' && (
+      {!isLocal && subTab === 'net' && (
         <div className="stack">
           <div className="card between">
             <div className="row" style={{ gap: 14, flexWrap: 'wrap' }}>
@@ -480,7 +534,7 @@ export function MonitorView({
             <div className="between">
               <label className="row" style={{ gap: 8, fontSize: 13, cursor: 'pointer' }}>
                 <input type="checkbox" checked={newRuleScopeAll} onChange={e => setNewRuleScopeAll(e.target.checked)} />
-                <span>应用于全部已连接主机（取消勾选则仅针对当前主机 {profile?.name || tab.title}）</span>
+                <span>应用于全部主机（取消勾选则仅监控{deviceName}）</span>
               </label>
               <button type="button" className="btn btn-primary" onClick={createAlertRule}>
                 <Plus size={14} /> 添加告警规则
@@ -495,7 +549,8 @@ export function MonitorView({
             ) : (
               alertRules.map(r => {
                 const meta = METRIC_LABELS[r.metric]
-                const scopeName = r.hostId ? (profiles.find(p => p.id === r.hostId)?.name || '指定主机') : '全部主机'
+                const scopeName = !r.hostId ? '全部主机'
+                  : r.hostId === 'local-mac' ? '这台 Mac' : profiles.find(p => p.id === r.hostId)?.name || '指定主机'
                 return (
                   <div key={r.id} className="list-row">
                     <div style={{ flex: 1 }}>

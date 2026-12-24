@@ -87,7 +87,10 @@ export interface SessionTab {
   title: string
   profileId?: string
   runtimeId?: string
-  protocol?: ProtocolKind
+  // A local shell exists only in memory. It cannot be imported as a host profile.
+  protocol?: ProtocolKind | 'local'
+  localUser?: string
+  localShell?: string
   status?: SessionStatus
   errorMessage?: string
   errorStage?: 'resolve' | 'connect' | 'fingerprint' | 'auth' | 'runtime'

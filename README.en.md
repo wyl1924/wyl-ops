@@ -15,15 +15,25 @@ Choose the installer for your device. You can use the app without installing Nod
 | Device | Installer | Installation |
 | --- | --- | --- |
 | Windows 10 or 11, Intel or AMD x64 | [Windows EXE](https://github.com/wyl1924/wyl-ops/releases/download/v0.1.2/WYL-Ops-0.1.2-windows-x64.exe) | Run the installer and choose an installation folder. SSH requires Windows OpenSSH Client. |
-| Apple silicon Mac, macOS 13 or later | [Apple silicon DMG](https://github.com/wyl1924/wyl-ops/releases/download/v0.1.2/WYL-Ops-0.1.2-mac-arm64.dmg) | Open the disk image and drag WYL Ops into Applications. |
-| Intel Mac, macOS 13 or later | [Intel DMG](https://github.com/wyl1924/wyl-ops/releases/download/v0.1.2/WYL-Ops-0.1.2-mac-x64.dmg) | Open the disk image and drag WYL Ops into Applications. |
+| Apple silicon Mac, macOS 13 or later | [Apple silicon DMG](https://github.com/wyl1924/wyl-ops/releases/download/v0.1.3/WYL-Ops-0.1.3-mac-arm64.dmg) | Open the disk image and drag WYL Ops into Applications. |
+| Intel Mac, macOS 13 or later | [Intel DMG](https://github.com/wyl1924/wyl-ops/releases/download/v0.1.3/WYL-Ops-0.1.3-mac-x64.dmg) | Open the disk image and drag WYL Ops into Applications. |
 | Android 8.0 or later | [Android APK](https://github.com/wyl1924/wyl-ops/releases/download/v0.1.2/WYL-Ops-0.1.2-android.apk) | Open the APK on your phone. Update Android System WebView if prompted. |
 
 To check which Mac you have, open the Apple menu and choose **About This Mac**. Look for the chip or processor name.
 
+[Mac 0.1.3 release notes](https://github.com/wyl1924/wyl-ops/releases/tag/v0.1.3) · [Mac SHA-256](https://github.com/wyl1924/wyl-ops/releases/download/v0.1.3/SHA256SUMS.txt)
+
 [0.1.2 release notes](https://github.com/wyl1924/wyl-ops/releases/tag/v0.1.2) · [SHA-256 checksums](https://github.com/wyl1924/wyl-ops/releases/download/v0.1.2/SHA256SUMS.txt)
 
 The Mac builds have ad hoc signatures and have not been notarized by Apple. The Windows installer is unsigned. Your system may warn that it cannot verify the publisher.
+
+## Local terminal and monitoring on Mac
+
+Click **本机终端** in the sidebar to open your login shell in your home directory. You can use it without SSH, Remote Login or stored credentials. Click the same entry to return to an open session.
+
+The sidebar shows CPU, memory, system disk usage and network throughput. Click **监控** above the terminal for graphs, system information and alerts. Samples refresh every five seconds by default while the terminal or its dashboard is visible. Exiting the shell stops sampling. Reopening starts a new shell without replaying commands.
+
+WYL Ops excludes local input from its command history. Your shell's own history settings still apply. Memory use is an estimate excluding file cache. Disk use reflects APFS shared space. Network totals include all non-loopback interfaces.
 
 ## First connection
 
@@ -220,6 +230,7 @@ Run these commands from the project root. Run `npm ci` before your first build.
 | --- | --- |
 | Check types | `npm run typecheck` |
 | Run local tests | `npm test` |
+| Test the Mac terminal and dashboard in Electron | `npm run test:mac-local` |
 | Build the macOS app bundle | `npm run pack:mac` |
 | Package the macOS app | `npm run dist:mac` |
 | Build the installer on Windows | `npm run dist:win` |

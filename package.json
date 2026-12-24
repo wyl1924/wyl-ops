@@ -1,18 +1,20 @@
 {
   "name": "wyl-ops",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "WYL Ops 跨平台中文运维客户端（macOS / Windows / Android / iOS / HarmonyOS NEXT）",
   "private": true,
   "type": "module",
   "main": "desktop/transport/entry.mjs",
   "scripts": {
+    "postinstall": "node scripts/prepare-mac-pty.mjs",
     "dev": "vite",
     "build": "vite build",
     "typecheck": "tsc --noEmit",
     "desktop": "electron .",
     "desktop:dev": "WYL_DEV_URL=http://127.0.0.1:5173 electron .",
-    "test": "node --test tests/transport.test.mjs && node --experimental-strip-types --test tests/monitor.test.ts tests/core.test.ts && node --test tests/desktop.test.mjs",
+    "test": "node --test tests/transport.test.mjs && node --experimental-strip-types --test tests/monitor.test.ts tests/core.test.ts && node --test tests/desktop.test.mjs tests/mac-monitor.test.mjs tests/mac-terminal.test.mjs",
     "test:linux": "node --experimental-strip-types --test tests/linux-e2e.test.mjs",
+    "test:mac-local": "vite build && electron scripts/verify-mac-local.mjs",
     "test:ios": "cd ios/WylOpsCore && swift run WylOpsCoreSelfTest",
     "sync:mobile": "vite build && rm -rf ios/WylOpsApp/Resources/web harmonyos/entry/src/main/resources/rawfile/web && mkdir -p ios/WylOpsApp/Resources/web harmonyos/entry/src/main/resources/rawfile/web && cp -R dist/. ios/WylOpsApp/Resources/web/ && cp -R dist/. harmonyos/entry/src/main/resources/rawfile/web/",
     "setup:mobile": "bash scripts/setup-mobile-toolchains.sh",
@@ -26,6 +28,7 @@
     "iconv-lite": "^0.7.3",
     "ironrdp-wasm": "^1.3.0",
     "lucide-react": "^1.94.0",
+    "node-pty": "1.1.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
@@ -50,8 +53,14 @@
     "files": [
       "dist/**/*",
       "desktop/**/*",
+      "!node_modules/node-pty/{deps,src,scripts,third_party,typings,prebuilds/win32-*}/**/*",
       "package.json"
     ],
+    "asarUnpack": [
+      "node_modules/node-pty/**/spawn-helper",
+      "node_modules/node-pty/**/*.node"
+    ],
+    "npmRebuild": false,
     "mac": {
       "category": "public.app-category.developer-tools",
       "icon": "build/icon.png",

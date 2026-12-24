@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash, X509Certificate } from 'node:crypto'
+import { createSocket } from 'node:dgram'
+import dns from 'node:dns/promises'
 import { existsSync } from 'node:fs'
 import { once } from 'node:events'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
@@ -98,8 +100,24 @@ test('F11: local TCP, DNS, and loopback Ping diagnostics work accurately', async
   assert.equal(tcpRefused.ok, false)
   assert.equal(tcpRefused.status, 'refused')
 
+  // A VPN or a wildcard resolver can return a synthetic A record even for .invalid.
+  // Exercise the real DNS client against a controlled loopback NXDOMAIN response.
+  const nameserver = createSocket('udp4')
+  nameserver.bind(0, '127.0.0.1')
+  await once(nameserver, 'listening')
+  t.after(() => nameserver.close())
+  nameserver.on('message', (question, peer) => {
+    const reply = Buffer.from(question)
+    reply.writeUInt16BE(0x8183, 2) // standard response, recursion available, NXDOMAIN
+    nameserver.send(reply, peer.port, peer.address)
+  })
+  const resolve4 = dns.Resolver.prototype.resolve4
+  t.mock.method(dns.Resolver.prototype, 'resolve4', function (host, opts) {
+    this.setServers([`127.0.0.1:${nameserver.address().port}`])
+    return resolve4.call(this, host, opts)
+  })
   const dnsBad = await localDnsQuery({ domain: 'nonexistent.invalid', recordType: 'A', timeoutMs: 2500 })
-  assert.ok(['nxdomain', 'timeout', 'nodata'].includes(dnsBad.records[0].status), `Expected nxdomain/timeout/nodata, got ${dnsBad.records[0].status}`)
+  assert.equal(dnsBad.records[0].status, 'nxdomain')
 
   const pingLoop = await localPing({ host: '127.0.0.1', count: 2, intervalSec: 0.2, timeoutSec: 2 })
   assert.equal(pingLoop.source, '本机')

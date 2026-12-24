@@ -15,15 +15,25 @@
 | 电脑或手机 | 下载安装包 | 安装方法 |
 | --- | --- | --- |
 | Windows 10 / 11，64 位 Intel 或 AMD | [Windows 安装程序](https://github.com/wyl1924/wyl-ops/releases/download/v0.1.2/WYL-Ops-0.1.2-windows-x64.exe) | 双击 EXE，按提示选择安装目录。连接 SSH 需要系统的 OpenSSH 客户端 |
-| Mac，Apple 芯片（M 系列） | [Mac 版 DMG](https://github.com/wyl1924/wyl-ops/releases/download/v0.1.2/WYL-Ops-0.1.2-mac-arm64.dmg) | macOS 13 及以上。打开 DMG，把 WYL Ops 拖进「应用程序」 |
-| Mac，Intel 处理器 | [Intel Mac 版 DMG](https://github.com/wyl1924/wyl-ops/releases/download/v0.1.2/WYL-Ops-0.1.2-mac-x64.dmg) | macOS 13 及以上。打开 DMG，把 WYL Ops 拖进「应用程序」 |
+| Mac，Apple 芯片（M 系列） | [Mac 版 DMG](https://github.com/wyl1924/wyl-ops/releases/download/v0.1.3/WYL-Ops-0.1.3-mac-arm64.dmg) | macOS 13 及以上。打开 DMG，把 WYL Ops 拖进「应用程序」 |
+| Mac，Intel 处理器 | [Intel Mac 版 DMG](https://github.com/wyl1924/wyl-ops/releases/download/v0.1.3/WYL-Ops-0.1.3-mac-x64.dmg) | macOS 13 及以上。打开 DMG，把 WYL Ops 拖进「应用程序」 |
 | Android 8.0 及以上 | [安卓版 APK](https://github.com/wyl1924/wyl-ops/releases/download/v0.1.2/WYL-Ops-0.1.2-android.apk) | 在手机上打开 APK 安装。如果提示更新 Android System WebView，请先更新 |
 
 Mac 上点左上角的苹果菜单，打开「关于本机」，就能看到芯片或处理器型号。
 
+[Mac 版 0.1.3 发布说明](https://github.com/wyl1924/wyl-ops/releases/tag/v0.1.3) · [Mac SHA-256](https://github.com/wyl1924/wyl-ops/releases/download/v0.1.3/SHA256SUMS.txt)
+
 [0.1.2 发布说明](https://github.com/wyl1924/wyl-ops/releases/tag/v0.1.2) · [下载 SHA-256 校验值](https://github.com/wyl1924/wyl-ops/releases/download/v0.1.2/SHA256SUMS.txt)
 
 Mac 版仅做了本地签名，未经 Apple 公证。Windows 版没有代码签名证书。首次打开时系统可能会提示无法验证开发者。
+
+## 这台 Mac 的终端与监控
+
+点击左侧「本机终端」，即可用当前 macOS 账户的登录 Shell 在主目录中运行命令。无需配置 SSH、开启远程登录或保存密码。再次点击会返回同一会话。
+
+右侧显示 CPU、内存、系统盘和网络速率。点击终端上方的「监控」查看趋势、系统信息和告警。窗口较窄时，可点击「展开设备看板」。默认每 5 秒采样一次，仅在查看该终端或对应监控页时刷新。退出 Shell 后停止采样，重新打开不会重放命令。
+
+WYL Ops 不记录本机终端输入，Shell 自身的历史设置仍然生效。内存为排除文件缓存的估算值，系统盘按 APFS 共享空间计算，网络速率汇总所有非回环接口。
 
 ## 第一次连接
 
@@ -220,6 +230,7 @@ npm run desktop
 | --- | --- |
 | 类型检查 | `npm run typecheck` |
 | 运行本地测试 | `npm test` |
+| 实测 Mac 本机终端与监控 | `npm run test:mac-local` |
 | 构建 macOS 应用目录 | `npm run pack:mac` |
 | 构建 macOS 安装包 | `npm run dist:mac` |
 | 在 Windows 上构建安装包 | `npm run dist:win` |
