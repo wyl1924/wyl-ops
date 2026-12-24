@@ -35,6 +35,7 @@ import {
   ShieldAlert,
   Sparkles,
   SquareTerminal,
+  Thermometer,
   Trash2,
   Unplug,
   Waypoints,
@@ -45,6 +46,7 @@ import { envLabel, envTone, formatBytes, formatRate, formatUptime } from '../cor
 import { getXtermTheme, TERMINAL_COLOR_SCHEMES, TerminalHighlighter } from '../core/termHighlight.ts'
 import type { AppPreferences, CommandHistoryItem, CustomCommand, HostGroup, HostProfile, SessionTab } from '../core/types.ts'
 import { CopyButton, Dot, Modal, Notice, ProgressBar, SparkChart, StepBar, Tag } from '../components/UiPrimitives.tsx'
+import { TemperaturePanel } from './MonitorView.tsx'
 
 export interface TerminalController {
   writeToTerminal: (tabId: string, data: string) => void
@@ -467,9 +469,13 @@ export function TerminalView(props: Props) {
                 )}
               </>
             )}
-            {isLocal && (
-              <button type="button" className="term-action-link" onClick={() => onOpenMonitorFull(tab)}>
-                <Activity size={15} /> 监控
+            {(isLocal || (isMobile && isSsh)) && (
+              <button type="button" className="term-action-link" aria-label={isMobile ? '查看设备看板' : undefined} onClick={() => onOpenMonitorFull(tab)}>
+                {isMobile && typeof metrics?.temperatureC === 'number' && Number.isFinite(metrics.temperatureC) ? (
+                  <><Thermometer size={15} className="amber" /> {metrics.temperatureC.toFixed(1)} °C</>
+                ) : (
+                  <><Activity size={15} /> 监控</>
+                )}
               </button>
             )}
             {canInspect && !isMobile && !(isLocal && isSplitPane) && (
@@ -481,11 +487,6 @@ export function TerminalView(props: Props) {
                 onClick={onToggleInspector}
               >
                 {showInspector ? <PanelRightClose size={16} /> : <PanelRightOpen size={16} />}
-              </button>
-            )}
-            {isMobile && isSsh && (
-              <button type="button" className="icon-btn" aria-label="查看设备看板" onClick={() => onOpenMonitorFull(tab)}>
-                <Activity size={17} />
               </button>
             )}
             {tab.status === 'connected' ? (
@@ -813,6 +814,8 @@ export function TerminalView(props: Props) {
             </div>
             <SparkChart values={history.map(p => p.cpu)} tone="green" height={38} maxHint={100} />
           </div>
+
+          <TemperaturePanel tab={tab} layout="compact" />
 
           <div className="spark-section">
             <div className="between">

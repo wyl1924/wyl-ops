@@ -1,6 +1,6 @@
 {
   "name": "wyl-ops",
-  "version": "0.1.3",
+  "version": "1.0.0",
   "description": "WYL Ops 跨平台中文运维客户端（macOS / Windows / Android / iOS / HarmonyOS NEXT）",
   "private": true,
   "type": "module",
@@ -53,6 +53,7 @@
     "files": [
       "dist/**/*",
       "desktop/**/*",
+      "!desktop/mac-temperature.c",
       "!node_modules/node-pty/{deps,src,scripts,third_party,typings,prebuilds/win32-*}/**/*",
       "package.json"
     ],
@@ -62,6 +63,9 @@
     ],
     "npmRebuild": false,
     "mac": {
+      "extraResources": [
+        { "from": "build/mac-temperature", "to": "mac-temperature" }
+      ],
       "category": "public.app-category.developer-tools",
       "icon": "build/icon.png",
       "target": [

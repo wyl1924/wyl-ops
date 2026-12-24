@@ -81,7 +81,7 @@ export class BridgeRouter {
         return {
           'platform': 'harmonyos',
           'osName': 'HarmonyOS NEXT',
-          'version': '0.1.2',
+          'version': '1.0.0',
           'homeDir': '',
           'downloadsDir': '鸿蒙系统文件选择器',
           'dataDir': this.context.filesDir,

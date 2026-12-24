@@ -74,6 +74,7 @@ export interface HostProfile {
 export interface MetricsPoint {
   ts: number
   cpu: number | null
+  temperatureC: number | null
   memPct: number | null
   diskPct: number | null
   rx: number | null

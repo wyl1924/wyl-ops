@@ -14,6 +14,7 @@ import {
   Plus,
   RefreshCw,
   Terminal,
+  Thermometer,
   Trash2,
 } from 'lucide-react'
 import { buildDetailedMonitorCommand, parseDetailedMonitor } from '../core/advancedOps.ts'
@@ -63,6 +64,41 @@ function sessionStatus(tab: SessionTab) {
   }
   if (tab.status === 'connecting') return '连接中'
   return tab.status === 'connected' ? '已连接' : '已断开'
+}
+
+// The reported sensor can be a CPU, a thermal zone or another device.
+export function TemperaturePanel({ tab, layout }: { tab: SessionTab; layout: 'compact' | 'overview' | 'detail' }) {
+  const compact = layout === 'compact'
+  const overview = layout === 'overview'
+  const value = tab.metrics?.temperatureC
+  const source = tab.metrics?.temperatureSource?.trim()
+  const available = typeof value === 'number' && Number.isFinite(value)
+  const samples = (tab.metricsHistory || []).map(point => point.temperatureC ?? null)
+  const hasTrend = samples.some(Number.isFinite)
+
+  return (
+    <section className={compact ? 'spark-section' : overview ? 'card row' : 'card stack'} aria-label="设备温度">
+      <div className="stack" style={{ gap: 5, minWidth: 0, flex: overview && hasTrend ? '1 1 220px' : undefined }}>
+        <div className="between">
+          <span className={compact ? 'row' : 'card-title'} style={{ gap: 6 }}>
+            <Thermometer size={compact ? 15 : 16} className={compact ? 'muted' : 'amber'} />
+            {layout === 'detail' ? '设备温度趋势' : '设备温度'}
+          </span>
+          <b className={available ? (compact ? 'amber' : 'metric-num amber') : 'dim'}>
+            {available ? `${value.toFixed(1)} °C` : '不可用'}
+          </b>
+        </div>
+        <span className="dim" style={{ fontSize: compact ? 12 : 13, overflowWrap: 'anywhere' }}>
+          {available ? `来源 · ${source || '未标明'}` : source || (tab.metrics ? '未检测到可读取的温度传感器' : '尚未采集')}
+        </span>
+      </div>
+      {hasTrend && (
+        <div style={{ minWidth: 0, flex: overview ? '3 1 240px' : undefined }}>
+          <SparkChart values={samples} tone="amber" height={compact ? 38 : overview ? 62 : 150} maxHint={100} />
+        </div>
+      )}
+    </section>
+  )
 }
 
 export function MonitorView({
@@ -160,7 +196,7 @@ export function MonitorView({
         <div className="page-head">
           <div>
             <h1 className="page-title">设备监控 · 实时看板</h1>
-            <div className="page-hint">查看 CPU、内存、磁盘空间和网络速率。</div>
+            <div className="page-hint">查看 CPU、设备温度、内存、磁盘空间和网络速率。</div>
           </div>
           {openLocalButton}
         </div>
@@ -249,6 +285,7 @@ export function MonitorView({
 
       {subTab === 'overview' && (
         <div className="stack">
+          <TemperaturePanel tab={tab} layout="overview" />
           <div className="grid-2">
             <div className="card stack">
               <div className="between">
@@ -386,6 +423,7 @@ export function MonitorView({
             <b>CPU 使用率趋势（采样间隔内非空闲占比）</b>
             <SparkChart values={history.map(p => p.cpu)} tone="green" height={150} maxHint={100} />
           </div>
+          <TemperaturePanel tab={tab} layout="detail" />
         </div>
       )}
 

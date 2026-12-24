@@ -1,4 +1,5 @@
 node_modules/
+build/mac-temperature
 dist/
 release/
 *.zip

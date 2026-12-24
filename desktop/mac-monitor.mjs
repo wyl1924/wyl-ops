@@ -1,11 +1,16 @@
 import { execFile } from 'node:child_process'
 import { statfs } from 'node:fs/promises'
 import os from 'node:os'
+import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 
 const run = promisify(execFile)
 let productVersion
+const temperatureHelper = fileURLToPath(new URL(
+  import.meta.url.includes('/app.asar/') ? '../../mac-temperature' : '../build/mac-temperature',
+  import.meta.url,
+))
 
 async function readCommand(path, args) {
   try {
@@ -14,6 +19,18 @@ async function readCommand(path, args) {
   } catch {
     // A missing system utility should only affect the fields it supplies.
     return ''
+  }
+}
+
+export function parseMacTemperature(output) {
+  const missing = { temperatureC: null, temperatureSource: '' }
+  if (!output) return { ...missing, temperatureSource: '无法运行本机温度采集工具' }
+  try {
+    const { temperatureC, temperatureSource } = JSON.parse(output)
+    if (!Number.isFinite(temperatureC) || temperatureC <= 0 || temperatureC > 150) return missing
+    return { temperatureC, temperatureSource: typeof temperatureSource === 'string' ? temperatureSource.trim().slice(0, 128) : '' }
+  } catch {
+    return missing
   }
 }
 
@@ -89,8 +106,9 @@ export async function sampleMacMetrics() {
   productVersion ??= readCommand('/usr/bin/sw_vers', ['-productVersion'])
   const before = await counters()
   await delay(1000)
-  const [after, disk, version, vm] = await Promise.all([
+  const [after, disk, version, vm, temperature] = await Promise.all([
     counters(), statfs('/').catch(() => null), productVersion, readCommand('/usr/bin/vm_stat', []),
+    readCommand(temperatureHelper, []),
   ])
   // APFS shares free space across volumes, including the writable Data volume.
   const diskTotal = disk && disk.blocks > 0 && disk.bsize > 0 ? disk.blocks * disk.bsize : null
@@ -107,6 +125,7 @@ export async function sampleMacMetrics() {
     cores: after.cpus.length || null,
     uptime: uptime >= 0 ? uptime : null,
     cpu: macCpuPercent(before.cpus, after.cpus),
+    ...parseMacTemperature(temperature),
     memoryUsed: macMemoryUsed(vm, memoryTotal),
     memoryTotal,
     diskUsed,

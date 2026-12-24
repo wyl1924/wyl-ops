@@ -1,9 +1,19 @@
 import assert from 'node:assert/strict'
 import os from 'node:os'
 import test from 'node:test'
-import { macCpuPercent, macMemoryUsed, macNetworkRates, sampleMacMetrics } from '../desktop/mac-monitor.mjs'
+import { macCpuPercent, macMemoryUsed, macNetworkRates, parseMacTemperature, sampleMacMetrics } from '../desktop/mac-monitor.mjs'
 
 const core = (user, idle, sys = 0) => ({ times: { user, idle, sys, nice: 0, irq: 0 } })
+
+test('Mac sensor data keeps its source and unavailable readings stay null', () => {
+  const sample = { temperatureC: 51.25, temperatureSource: 'CPU · AppleSMC' }
+  assert.deepEqual(parseMacTemperature(JSON.stringify(sample)), sample)
+  for (const reading of [null, '51', 0, -1, 255]) {
+    assert.equal(parseMacTemperature(JSON.stringify({ temperatureC: reading })).temperatureC, null)
+  }
+  assert.equal(parseMacTemperature('malformed').temperatureC, null)
+  assert.equal(parseMacTemperature('').temperatureC, null)
+})
 
 test('Mac memory excludes file cache and counts only the physical size of compressed pages', () => {
   const vm = `Mach Virtual Memory Statistics: (page size of 16384 bytes)
@@ -64,9 +74,11 @@ test('Local monitor returns a real Metrics snapshot on macOS and rejects other p
   const sample = await sampleMacMetrics()
   assert.deepEqual(Object.keys(sample).sort(), [
     'arch', 'cores', 'cpu', 'diskTotal', 'diskUsed', 'hostname', 'kernel', 'load',
-    'memoryTotal', 'memoryUsed', 'os', 'rx', 'tx', 'uptime',
+    'memoryTotal', 'memoryUsed', 'os', 'rx', 'temperatureC', 'temperatureSource', 'tx', 'uptime',
   ])
   assert.match(sample.os, /^macOS/)
+  assert.ok(sample.temperatureC === null || (sample.temperatureC > 0 && sample.temperatureC <= 150))
+  assert.equal(typeof sample.temperatureSource, 'string')
   assert.equal(sample.hostname, os.hostname())
   assert.equal(sample.arch, os.machine())
   assert.equal(sample.kernel, os.release())

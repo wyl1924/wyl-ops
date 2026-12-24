@@ -130,7 +130,7 @@ export function SettingsView({
         <div>
           <h1 className="page-title">偏好设置</h1>
           <div className="page-hint">
-            WYL Ops {appInfo?.version || '0.1.2'} · {appInfo?.osName || '桌面端'} · 所有配置仅保存在本机，无云端同步
+            WYL Ops {appInfo?.version || '1.0.0'} · {appInfo?.osName || '桌面端'} · 所有配置仅保存在本机，无云端同步
           </div>
         </div>
         <div className="row">

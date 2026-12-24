@@ -1,6 +1,6 @@
 {
   "name": "entry",
-  "version": "0.1.2",
+  "version": "1.0.0",
   "description": "WYL Ops HarmonyOS Entry Module",
   "main": "",
   "dependencies": {

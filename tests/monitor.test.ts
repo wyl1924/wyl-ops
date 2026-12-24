@@ -2,19 +2,22 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import test from 'node:test'
+import { dirname, join } from 'node:path'
+import test, { type TestContext } from 'node:test'
 import { MONITOR_COMMAND, parseMonitor } from '../src/core/monitor.ts'
 import { notes } from '../src/core/notes.ts'
 
 const noShell = process.platform === 'win32'
 const packet = (lines: string) => `WYL_METRICS_BEGIN\n${lines}\nWYL_METRICS_END`
 
-test('Linux probe and parser handle a complete two-sample fixture', { skip: noShell }, t => {
+function linuxFixture(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'wyl-metrics-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
-  mkdirSync(join(dir, 'net'))
-  const put = (file: string, data: string) => writeFileSync(join(dir, file), data + '\n', { mode: 0o700 })
+  const put = (file: string, data: string) => {
+    const path = join(dir, file)
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileSync(path, data + '\n', { mode: 0o700 })
+  }
   put('uname', `#!/bin/sh
 case "$1" in
   -s) echo Linux ;;
@@ -38,18 +41,82 @@ cpu1 20 0 15 530" > stat
 echo "eth1: 125 0 0 0 0 0 0 0 250
 lo: 900 0 0 0 0 0 0 0 1000
 eth0:1100 0 0 0 0 0 0 0 2200" > net/dev`)
-  const command = MONITOR_COMMAND.replaceAll('/proc/', './').replace('/etc/os-release', './os-release')
-  const stdout = execFileSync('sh', ['-c', command], {
+  const command = MONITOR_COMMAND.replaceAll('/proc/', './').replace('/etc/os-release', './os-release').replaceAll('/sys/', './sys/')
+  const run = () => execFileSync('sh', ['-c', command], {
     cwd: dir, encoding: 'utf8', env: { PATH: `${dir}:/bin:/usr/bin` },
   })
-  const remote = `Login banner\n${stdout}Logout\n`.replaceAll('\n', '\r\n')
+  return { put, run }
+}
+
+test('Linux probe and parser handle a complete two-sample fixture without sensors', { skip: noShell }, t => {
+  const { run } = linuxFixture(t)
+  const remote = `Login banner\n${run()}Logout\n`.replaceAll('\n', '\r\n')
   assert.deepEqual(parseMonitor(remote), {
     hostname: 'app-01', os: 'Debian GNU/Linux 12', kernel: '6.1.0', arch: 'aarch64',
     uptime: 101.75, cores: 2, cpu: 30, load: [0.25, 0.3, 0],
+    temperatureC: null, temperatureSource: '',
     memoryTotal: 8192 * 1024, memoryUsed: 6144 * 1024,
     diskTotal: 1000 * 1024, diskUsed: 250 * 1024,
     rx: 100, tx: 200,
   })
+})
+
+test('Linux sysfs probe prefers the hottest valid CPU sensor across hwmon and thermal zones', { skip: noShell }, t => {
+  const { put, run } = linuxFixture(t)
+  const hw = 'sys/class/hwmon/hwmon2/'
+  const zone = 'sys/class/thermal/thermal_zone0/'
+  put(hw + 'name', 'coretemp')
+  put(hw + 'temp1_label', 'Package id 0')
+  put(hw + 'temp1_input', '53000')
+  put(hw + 'temp2_label', 'Core 1')
+  put(hw + 'temp2_input', '58625')
+  put(hw + 'temp2_fault', '0')
+  put(hw + 'temp2_enable', '1')
+  put(hw + 'temp3_input', '93000')
+  put(hw + 'temp3_fault', '1')
+  put(hw + 'temp4_input', '96000')
+  put(hw + 'temp4_enable', '0')
+  put(hw + 'temp5_input', 'error')
+  put(hw + 'temp6_crit', '99000')
+  put(zone + 'temp', '78000')
+  put(zone + 'type', 'acpitz')
+  const cores = parseMonitor(run())
+  assert.equal(cores.temperatureC, 58.625)
+  assert.equal(cores.temperatureSource, 'CPU · coretemp · Core 1')
+  put(zone + 'type', 'x86_pkg_temp')
+  const pkg = parseMonitor(run())
+  assert.equal(pkg.temperatureC, 78)
+  assert.equal(pkg.temperatureSource, 'CPU · x86_pkg_temp')
+})
+
+test('Thermal fallback preserves device names and channel IDs without fabricating CPU readings', { skip: noShell }, t => {
+  const { put, run } = linuxFixture(t)
+  const hw = 'sys/class/hwmon/hwmon3/'
+  put(hw + 'name', 'nvme')
+  put(hw + 'temp1_input', '44200')
+  put(hw + 'temp1_label', 'Composite')
+  put('sys/class/thermal/thermal_zone8/temp', '39000')
+  const drive = parseMonitor(run())
+  assert.equal(drive.temperatureC, 44.2)
+  assert.equal(drive.temperatureSource, 'nvme · Composite')
+  put(hw + 'temp1_input', '255000')
+  const anonymous = parseMonitor(run())
+  assert.equal(anonymous.temperatureC, 39)
+  assert.equal(anonymous.temperatureSource, 'thermal_zone8')
+})
+
+test('Temperature parsing tolerates absent, out-of-range or malformed sensors and preserves a real zero', () => {
+  for (const value of ['bad', 'NaN', '1e4', '42.5', '-273150', '255000', '']) {
+    const m = parseMonitor(packet(`time1 42\ntemp/hwmon0/temp1 ${value}\tcoretemp`))
+    assert.equal(m.temperatureC, null)
+    assert.equal(m.temperatureSource, '')
+    assert.equal(m.uptime, 42)
+  }
+  for (const name of ['k10temp', 'cpu-thermal', 'cpu_thermal']) {
+    const m = parseMonitor(packet(`time1 42\ntemp/thermal_zone0 0\t${name}\ntemp/hwmon4/temp1 70000\tamdgpu`))
+    assert.equal(m.temperatureC, 0)
+    assert.ok(m.temperatureSource.includes(name))
+  }
 })
 
 test('missing, malformed and inconsistent counters stay unknown', () => {

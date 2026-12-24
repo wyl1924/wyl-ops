@@ -90,10 +90,11 @@ import { BatchImportExportView, WorkspacesView } from './views/WorkspaceImportVi
 const LOCAL_MAC_ID = 'local-mac'
 
 function buildDemoSessionTabs(): SessionTab[] {
-  const mkWave = (vals: number[]) =>
+  const mkWave = (vals: number[], demoTemp: number | null = null) =>
     vals.map((cpu, i) => ({
       ts: Date.now() - (vals.length - i) * 5000,
       cpu,
+      temperatureC: demoTemp === null ? null : demoTemp - ((vals.length - 1 - i) % 5),
       memPct: 38 + (i % 7),
       diskPct: 36,
       rx: (2.2 + (i % 5) * 0.4) * 1024 * 1024,
@@ -120,6 +121,8 @@ function buildDemoSessionTabs(): SessionTab[] {
         cores: 8,
         uptime: 32 * 86400 + 3 * 3600 + 18 * 60,
         cpu: 18,
+        temperatureC: 52.5,
+        temperatureSource: 'CPU · 离线演示',
         memoryUsed: Math.round(6.72 * 1024 ** 3),
         memoryTotal: 16 * 1024 ** 3,
         diskUsed: 72 * 1024 ** 3,
@@ -128,7 +131,7 @@ function buildDemoSessionTabs(): SessionTab[] {
         rx: Math.round(3.2 * 1024 * 1024),
         tx: Math.round(1.1 * 1024 * 1024),
       },
-      metricsHistory: mkWave([14, 15, 13, 17, 19, 16, 22, 28, 19, 17, 15, 18, 20, 17, 24, 19, 18]),
+      metricsHistory: mkWave([14, 15, 13, 17, 19, 16, 22, 28, 19, 17, 15, 18, 20, 17, 24, 19, 18], 52.5),
     },
     {
       tabId: 'demo-tab-api01',
@@ -149,6 +152,8 @@ function buildDemoSessionTabs(): SessionTab[] {
         cores: 8,
         uptime: 27 * 86400 + 2 * 3600,
         cpu: 24,
+        temperatureC: null,
+        temperatureSource: '',
         memoryUsed: Math.round(7.4 * 1024 ** 3),
         memoryTotal: 16 * 1024 ** 3,
         diskUsed: 64 * 1024 ** 3,
@@ -793,6 +798,7 @@ export function App() {
       const point = {
         ts: Date.now(),
         cpu: metrics.cpu,
+        temperatureC: metrics.temperatureC,
         memPct,
         diskPct,
         rx: metrics.rx,

@@ -87,7 +87,7 @@ public final class BridgeRouter: @unchecked Sendable {
             return [
                 "platform": "ios",
                 "osName": "iOS",
-                "version": "0.1.2",
+                "version": "1.0.0",
                 "homeDir": "",
                 "downloadsDir": "系统“文件”应用",
                 "dataDir": dataDir.path,
