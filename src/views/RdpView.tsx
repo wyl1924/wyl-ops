@@ -993,7 +993,7 @@ export function RdpView({
     } catch { /* ignore */ }
   }
 
-  function handleTouchEnd(e: React.TouchEvent<HTMLCanvasElement>) {
+  function handleTouchEnd() {
     const sess = sessionRef.current
     const state = lastTouchRef.current
     if (!sess || !state) return

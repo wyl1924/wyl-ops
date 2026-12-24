@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowDown,
   ArrowLeft,
@@ -22,7 +22,6 @@ import {
   RefreshCw,
   Rocket,
   Save,
-  Server,
   ShieldAlert,
   ShieldCheck,
   Sparkles,

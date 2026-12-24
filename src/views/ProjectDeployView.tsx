@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import {
   ArrowLeft,
   ArrowRight,
@@ -36,7 +36,6 @@ import {
 import {
   checkPackageImportConflict,
   DEFAULT_HEALTH_CHECK,
-  envLabel,
   envTone,
   formatBytes,
   formatTimestamp,
@@ -56,7 +55,7 @@ import type {
   ReleaseRecord,
   SessionTab,
 } from '../core/types.ts'
-import { CopyButton, Modal, Notice, ProgressBar, StepBar, Tag } from '../components/UiPrimitives.tsx'
+import { CopyButton, Modal, Notice, StepBar, Tag } from '../components/UiPrimitives.tsx'
 import { bridge } from '../platform/bridge.ts'
 import { EnvDeploySection } from './EnvDeploySection.tsx'
 

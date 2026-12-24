@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import { useState } from 'react'
 import { RefreshCw, Stethoscope } from 'lucide-react'
 import { buildServiceInspectCommand, parseServiceInspect } from '../core/remoteOps.ts'
 import type { HostProfile, ServiceCheckResult, SessionTab } from '../core/types.ts'

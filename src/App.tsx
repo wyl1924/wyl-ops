@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Activity,
   Bell,
@@ -215,6 +215,16 @@ export function App() {
   const [macroRecordingTabIds, setMacroRecordingTabIds] = useState<string[]>([])
   const activeMacroRecordingsRef = useRef<Map<string, { hostName: string; steps: TerminalMacroStep[] }>>(new Map())
   const [sftpDirs, setSftpDirs] = useState<Record<string, string>>({})
+  const rememberSftpDirectory = useCallback((session: SessionTab, path: string) => {
+    const { profileId, tabId } = session
+    if (profileId) setSftpDirs(prev => prev[profileId] === path ? prev : { ...prev, [profileId]: path })
+    // The file view unmounts when switching tabs. Restore only a successfully listed directory.
+    setTabs(prev => {
+      const files = prev.find(t => t.kind === 'files')
+      if (!files || (files.boundSessionTabId === tabId && files.initialRemotePath === path)) return prev
+      return prev.map(t => t === files ? { ...t, boundSessionTabId: tabId, initialRemotePath: path } : t)
+    })
+  }, [])
   const manualDisconnectRef = useRef<Set<string>>(new Set())
   const reconnectTimersRef = useRef<Map<string, ReturnType<typeof setInterval>>>(new Map())
   const pendingSamples = useRef(new Set<string>())
@@ -912,7 +922,7 @@ export function App() {
             ? {
                 ...t,
                 boundSessionTabId: boundSessionTabId ?? t.boundSessionTabId,
-                initialRemotePath: initialRemotePath ?? t.initialRemotePath,
+                initialRemotePath: initialRemotePath ?? (boundSessionTabId === t.boundSessionTabId ? t.initialRemotePath : undefined),
               }
             : t,
         )
@@ -2110,9 +2120,7 @@ export function App() {
               initialRemotePath={activeTab.initialRemotePath}
               isMobile={isMobile}
               demoMode={store.preferences.demoMode}
-              onRemotePathChange={(pid, rpath) =>
-                setSftpDirs(prev => (prev[pid] === rpath ? prev : { ...prev, [pid]: rpath }))
-              }
+              onRemotePathChange={rememberSftpDirectory}
               onAddNotification={addNotification}
               onUpdateTask={(id, patch) => updateTask(id, { ...patch, kind: 'transfer' })}
             />

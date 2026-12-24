@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeftRight,
   ArrowUp,
@@ -38,7 +38,7 @@ interface Props {
   initialRemotePath?: string
   isMobile: boolean
   demoMode: boolean
-  onRemotePathChange?: (profileId: string, remotePath: string) => void
+  onRemotePathChange?: (session: SessionTab, remotePath: string) => void
   onAddNotification: (tone: 'green' | 'blue' | 'amber' | 'red', title: string, detail: string) => void
   onUpdateTask: (id: string, patch: { title: string; hostName: string; status: 'running' | 'done' | 'failed'; progress: number; detail: string }) => void
 }
@@ -126,6 +126,85 @@ function formatEta(sec: number | null): string {
   return `${m}m${s}s`
 }
 
+// Each pane owns its navigation. Only the newest request may publish a listing or an error.
+function useRemoteDirectory(
+  session: SessionTab | null,
+  initialPath: string,
+  setError: (message: string) => void,
+  demoMode = false,
+  onPathChange?: Props['onRemotePathChange'],
+) {
+  const runtimeId = session?.runtimeId
+  const [path, setPath] = useState(initialPath)
+  const [input, setInput] = useState(initialPath)
+  const [entries, setEntries] = useState<FileEntry[]>([])
+  const [selected, setSelected] = useState<FileEntry | null>(null)
+  const [loading, setLoading] = useState(false)
+  const request = useRef(0)
+  const visible = useRef<{ runtimeId: string; path: string; navigating: boolean } | null>(null)
+
+  async function load(target: string, refreshOnly = false) {
+    if (!session || !runtimeId || demoMode) return
+    // A transfer may finish after the user has navigated away or switched hosts.
+    const current = visible.current
+    if (refreshOnly && (!current || current.navigating || current.runtimeId !== runtimeId || current.path !== target)) return
+    if (current && !refreshOnly) current.navigating = true
+    const id = ++request.current
+    setLoading(true)
+    setError('')
+    try {
+      const res = await bridge.sftpList(runtimeId, target)
+      if (request.current !== id) return
+      const sorted = res.entries.slice().sort((a, b) =>
+        (a.type === 'dir') === (b.type === 'dir')
+          ? a.name.localeCompare(b.name, 'zh-CN')
+          : a.type === 'dir' ? -1 : 1,
+      )
+      visible.current = { runtimeId, path: res.path, navigating: false }
+      setPath(res.path)
+      setEntries(sorted)
+      setSelected(null)
+      // Preserve any new text typed while the server was resolving the previous path.
+      if (!refreshOnly) setInput(value => value === input || value === target ? res.path : value)
+      onPathChange?.(session, res.path)
+    } catch (err) {
+      if (request.current !== id) return
+      if (current) current.navigating = false
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      if (request.current === id) setLoading(false)
+    }
+  }
+
+  // The parent records the last directory for tab restoration. Recording it is not a navigation.
+  const openSession = useEffectEvent(() => {
+    setPath(initialPath)
+    setInput(initialPath)
+    setEntries([])
+    setSelected(null)
+    setLoading(false)
+    if (demoMode) {
+      setEntries([
+        { name: 'releases', type: 'dir', size: 4096, mode: '0755', mtime: 1766120000 },
+        { name: 'backups', type: 'dir', size: 4096, mode: '0755', mtime: 1766120000 },
+        { name: 'application.yml', type: 'file', size: 1842, mode: '0644', mtime: 1766125100 },
+        { name: 'app.jar', type: 'file', size: 90072678, mode: '0644', mtime: 1766125200 },
+      ])
+    } else if (runtimeId) {
+      void load(initialPath)
+    }
+  })
+  useEffect(() => {
+    openSession()
+    return () => {
+      request.current++
+      visible.current = null
+    }
+  }, [runtimeId, demoMode])
+
+  return { path, input, setInput, entries, selected, setSelected, loading, load, refresh: () => load(path, true) }
+}
+
 export function SftpView({
   sessionTabs,
   profiles,
@@ -169,18 +248,18 @@ export function SftpView({
     toDir: string
   } | null>(null)
 
-  const [peerPath, setPeerPath] = useState('.')
-  const [peerInput, setPeerInput] = useState('.')
-  const [peerEntries, setPeerEntries] = useState<FileEntry[]>([])
-  const [peerSelected, setPeerSelected] = useState<FileEntry | null>(null)
-
-  const [remotePath, setRemotePath] = useState(initialRemotePath || '.')
-  const [remoteInput, setRemoteInput] = useState(initialRemotePath || '.')
-  const [remoteEntries, setRemoteEntries] = useState<FileEntry[]>([])
-  const [remoteSelected, setRemoteSelected] = useState<FileEntry | null>(null)
-
-  const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  const initialPath = !initialSessionTabId || initialSessionTabId === activeSession?.tabId ? initialRemotePath : undefined
+  const {
+    path: remotePath, input: remoteInput, setInput: setRemoteInput, entries: remoteEntries,
+    selected: remoteSelected, setSelected: setRemoteSelected, load: loadRemote, refresh: refreshRemote, loading,
+  } = useRemoteDirectory(activeSession, initialPath || (demoMode ? '/srv/platform-api' : '.'), setError, demoMode, onRemotePathChange)
+  const showPeer = leftPaneMode === 'peer' || layoutMode === 'grid2x2'
+  const {
+    path: peerPath, input: peerInput, setInput: setPeerInput, entries: peerEntries,
+    selected: peerSelected, setSelected: setPeerSelected, load: loadPeer, refresh: refreshPeer,
+  } = useRemoteDirectory(showPeer && !demoMode ? peerSession : null, '.', setError)
+
   const [dragOverSide, setDragOverSide] = useState<'left' | 'right' | 'localB' | 'peerB' | null>(null)
 
   // R10/R37/R38/R39 Transfer Queue + Auto-Retry Timers
@@ -301,47 +380,6 @@ export function SftpView({
     }
   }, [isMobile])
 
-  const loadRemote = useCallback(async (targetPath = '.') => {
-    if (!activeSession?.runtimeId || demoMode) return
-    setLoading(true)
-    setError('')
-    try {
-      const res = await bridge.sftpList(activeSession.runtimeId, targetPath)
-      const sorted = res.entries.slice().sort((a, b) =>
-        (a.type === 'dir') === (b.type === 'dir')
-          ? a.name.localeCompare(b.name, 'zh-CN')
-          : a.type === 'dir' ? -1 : 1,
-      )
-      setRemotePath(res.path)
-      setRemoteInput(res.path)
-      setRemoteEntries(sorted)
-      setRemoteSelected(null)
-      if (activeSession.profileId) onRemotePathChange?.(activeSession.profileId, res.path)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
-    } finally {
-      setLoading(false)
-    }
-  }, [activeSession?.runtimeId, activeSession?.profileId, demoMode, onRemotePathChange])
-
-  const loadPeer = useCallback(async (targetPath = '.') => {
-    if (!peerSession?.runtimeId || demoMode) return
-    try {
-      const res = await bridge.sftpList(peerSession.runtimeId, targetPath)
-      const sorted = res.entries.slice().sort((a, b) =>
-        (a.type === 'dir') === (b.type === 'dir')
-          ? a.name.localeCompare(b.name, 'zh-CN')
-          : a.type === 'dir' ? -1 : 1,
-      )
-      setPeerPath(res.path)
-      setPeerInput(res.path)
-      setPeerEntries(sorted)
-      setPeerSelected(null)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
-    }
-  }, [peerSession?.runtimeId, demoMode])
-
   useEffect(() => {
     void loadLocal()
     void loadLocalB()
@@ -350,25 +388,6 @@ export function SftpView({
       retryTimersRef.current.clear()
     }
   }, [loadLocal, loadLocalB])
-
-  useEffect(() => {
-    if (activeSession?.runtimeId) {
-      void loadRemote(initialRemotePath || '.')
-    } else if (demoMode) {
-      setRemotePath(initialRemotePath || '/srv/platform-api')
-      setRemoteInput(initialRemotePath || '/srv/platform-api')
-      setRemoteEntries([
-        { name: 'releases', type: 'dir', size: 4096, mode: '0755', mtime: 1766120000 },
-        { name: 'backups', type: 'dir', size: 4096, mode: '0755', mtime: 1766120000 },
-        { name: 'application.yml', type: 'file', size: 1842, mode: '0644', mtime: 1766125100 },
-        { name: 'app.jar', type: 'file', size: 90072678, mode: '0644', mtime: 1766125200 },
-      ])
-    }
-  }, [activeSession?.runtimeId, demoMode, initialRemotePath, loadRemote])
-
-  useEffect(() => {
-    if ((leftPaneMode === 'peer' || layoutMode === 'grid2x2') && peerSession?.runtimeId) void loadPeer('.')
-  }, [leftPaneMode, layoutMode, peerSession?.runtimeId, loadPeer])
 
   // Spacebar shortcut for R14 Quick Preview
   useEffect(() => {
@@ -430,7 +449,7 @@ export function SftpView({
       let res: { path?: string; bytes?: number; sha256?: string } | undefined
       if (item.direction === 'upload') {
         res = await bridge.sftpUpload(sess.runtimeId, item.sourcePath, item.targetPath, useConflict, item.id, useProto)
-        await loadRemote(remotePath)
+        await refreshRemote()
       } else if (item.direction === 'download') {
         res = await bridge.sftpDownload(sess.runtimeId, item.sourcePath, item.targetPath, useConflict, item.id, useProto)
         await loadLocal(localPath)
@@ -446,8 +465,8 @@ export function SftpView({
           conflict: useConflict === 'overwrite' || useConflict === 'rename' ? useConflict : 'error',
           taskId: item.id,
         })
-        await loadRemote(remotePath)
-        await loadPeer(peerPath)
+        await refreshRemote()
+        await refreshPeer()
       }
       startingIdsRef.current.delete(item.id)
       setQueue(prev =>
@@ -730,13 +749,13 @@ export function SftpView({
         const res = await bridge.sftpSaveDocument(activeSession.runtimeId, target, editor.text, '', editor.encoding)
         setEditor(prev => (prev ? { ...prev, path: target, name: editor.saveAsName.trim() || prev.name, originalText: prev.text, revision: res.revision, saving: false, conflictError: '' } : null))
         onAddNotification('green', '已另存为远端新文件', target)
-        await loadRemote(remotePath)
+        await refreshRemote()
         return
       }
       const res = await bridge.sftpSaveDocument(activeSession.runtimeId, editor.path, editor.text, editor.revision, editor.encoding)
       setEditor(prev => (prev ? { ...prev, originalText: prev.text, revision: res.revision, saving: false, conflictError: '' } : null))
       onAddNotification('green', '远端文件已原子保存', editor.path)
-      await loadRemote(remotePath)
+      await refreshRemote()
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       setEditor(prev => (prev ? { ...prev, saving: false, conflictError: msg } : null))
@@ -796,7 +815,7 @@ export function SftpView({
     try {
       if (mkdirModal.side === 'remote' && activeSession?.runtimeId) {
         await bridge.sftpMkdir(activeSession.runtimeId, joinPosix(remotePath, mkdirModal.name.trim()))
-        await loadRemote(remotePath)
+        await refreshRemote()
       } else if (mkdirModal.side === 'local') {
         await bridge.localMkdir(joinLocal(localPath, mkdirModal.name.trim(), localSep))
         await loadLocal(localPath)
@@ -817,7 +836,7 @@ export function SftpView({
           joinPosix(remotePath, renameModal.entry.name),
           joinPosix(remotePath, renameModal.toName.trim()),
         )
-        await loadRemote(remotePath)
+        await refreshRemote()
       } else if (renameModal.side === 'local') {
         await bridge.localRename(
           joinLocal(localPath, renameModal.entry.name, localSep),
@@ -837,7 +856,7 @@ export function SftpView({
     try {
       if (deleteModal.side === 'remote' && activeSession?.runtimeId) {
         await bridge.sftpRemove(activeSession.runtimeId, deleteModal.fullPath, deleteModal.entry.type === 'dir')
-        await loadRemote(remotePath)
+        await refreshRemote()
       } else if (deleteModal.side === 'local') {
         await bridge.localRemove(deleteModal.fullPath, deleteModal.entry.type === 'dir')
         await loadLocal(localPath)

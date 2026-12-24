@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import { useState } from 'react'
 import { Download, FolderOpen, Package, RefreshCw, ShieldCheck, Trash2, Upload } from 'lucide-react'
 import {
   buildOfflineCleanupCommand,
