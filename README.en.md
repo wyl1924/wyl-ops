@@ -1,6 +1,10 @@
 # WYL Ops
 
-[简体中文](README.md) · English · [Download](#download) · [Features](#features) · [Developer guide](#developer-guide)
+[简体中文](README.md) · English · [Download](#download) · [Features](#features) · [Platform support](#platform-support) · [Temperature](#device-temperature) · [Developer guide](#developer-guide)
+
+**User guides in Chinese**　[Connections, terminals and settings](guides/sessions.md) · [Files, monitoring and remote desktops](guides/files-monitor.md) · [Deployment, networking and troubleshooting](guides/operations.md)
+
+WYL Ops v1.0.0 runs on macOS, Windows, Android, iOS and HarmonyOS NEXT. All five clients can read temperature sensors on a Linux host over SSH. On a Mac, you can also open a [local terminal](#local-terminal-and-monitoring-on-mac) and watch the Mac’s own metrics.
 
 I use WYL Ops on my Mac to manage Linux and Windows servers. In the sidebar, I group them by environment. If all I remember about a machine is the last few digits of its IP address, I can type those into the search box.
 
@@ -10,28 +14,41 @@ When a log entry sends me looking for a config file, I click **SFTP** above the 
 
 ## Download
 
-Choose the installer for your device. You can use the app without installing Node.js or running any terminal commands. The interface is in Simplified Chinese.
+Choose the v1.0.0 package for your device. The client has a Simplified Chinese interface and runs without Node.js installed. The iOS and HarmonyOS development packages require signing for physical devices.
 
 | Device | Installer | Installation |
 | --- | --- | --- |
-| Windows 10 or 11, Intel or AMD x64 | [Windows EXE](https://github.com/wyl1924/wyl-ops/releases/download/v0.1.2/WYL-Ops-0.1.2-windows-x64.exe) | Run the installer and choose an installation folder. SSH requires Windows OpenSSH Client. |
-| Apple silicon Mac, macOS 13 or later | [Apple silicon DMG](https://github.com/wyl1924/wyl-ops/releases/download/v0.1.3/WYL-Ops-0.1.3-mac-arm64.dmg) | Open the disk image and drag WYL Ops into Applications. |
-| Intel Mac, macOS 13 or later | [Intel DMG](https://github.com/wyl1924/wyl-ops/releases/download/v0.1.3/WYL-Ops-0.1.3-mac-x64.dmg) | Open the disk image and drag WYL Ops into Applications. |
-| Android 8.0 or later | [Android APK](https://github.com/wyl1924/wyl-ops/releases/download/v0.1.2/WYL-Ops-0.1.2-android.apk) | Open the APK on your phone. Update Android System WebView if prompted. |
+| Windows 10 or 11, Intel or AMD x64 | [Windows EXE](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-windows-x64.exe) | Run the installer and choose an installation folder. SSH requires Windows OpenSSH Client. |
+| Apple silicon Mac, macOS 13 or later | [Apple silicon DMG](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-mac-arm64.dmg) | Open the disk image and drag WYL Ops into Applications. |
+| Intel Mac, macOS 13 or later | [Intel DMG](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-mac-x64.dmg) | Open the disk image and drag WYL Ops into Applications. |
+| Android 8.0 or later | [Android APK](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-android.apk) | Open the APK (`versionCode 4`) on your phone. Update Android System WebView if prompted. |
+| iOS 16 or later | [Unsigned IPA](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-ios-unsigned.ipa) · [Xcode archive](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-ios.xcarchive.zip) | Configure signing and provisioning before installing on an iPhone. Developers can export the archive in Xcode. |
+| iOS Simulator | [ARM64 simulator app](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-ios-simulator-arm64.zip) | On an Apple silicon Mac, unzip the app and drag it onto a running simulator. |
+| HarmonyOS NEXT (API 12) | [Unsigned release HAP](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-harmonyos-release-unsigned.hap) · [Unsigned simulator debug HAP](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-harmonyos-simulator-debug-unsigned.hap) | Configure signing in DevEco Studio before installing on a physical device. Use the debug package for the simulator. |
 
 To check which Mac you have, open the Apple menu and choose **About This Mac**. Look for the chip or processor name.
 
-[Mac 0.1.3 release notes](https://github.com/wyl1924/wyl-ops/releases/tag/v0.1.3) · [Mac SHA-256](https://github.com/wyl1924/wyl-ops/releases/download/v0.1.3/SHA256SUMS.txt)
-
-[0.1.2 release notes](https://github.com/wyl1924/wyl-ops/releases/tag/v0.1.2) · [SHA-256 checksums](https://github.com/wyl1924/wyl-ops/releases/download/v0.1.2/SHA256SUMS.txt)
+[v1.0.0 release notes](https://github.com/wyl1924/wyl-ops/releases/tag/v1.0.0) · [SHA-256 checksums for all files](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/SHA256SUMS.txt) · [Source ZIP](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-source.zip)
 
 The Mac builds have ad hoc signatures and have not been notarized by Apple. The Windows installer is unsigned. Your system may warn that it cannot verify the publisher.
+
+## Platform support
+
+| Client | Connections and tools | Limitations |
+| --- | --- | --- |
+| macOS | Local terminal and metrics, SSH, SFTP/SCP, Telnet, RDP, VNC, tunnels and serial consoles | Local temperature readings depend on the hardware. Mounting a remote folder in Finder requires macFUSE and sshfs. |
+| Windows | System OpenSSH, SFTP/SCP, Telnet, RDP, VNC and tunnels | No local shell or local temperature monitor. The client lists COM ports but cannot open serial sessions yet. |
+| Android | Built-in SSH, SFTP, Telnet, jump hosts, tunnels, RDP, USB serial and paired classic Bluetooth SPP devices | File transfers use the system picker. Serial consoles require compatible hardware and permission to access it. |
+| iOS | SSH with password or Ed25519 authentication, SFTP, Telnet, TCP, DNS, HTTP and TLS diagnostics | RDP, VNC, SSH tunnels, general serial access and local ICMP ping are unavailable. |
+| HarmonyOS NEXT | Native libssh2, SFTP, Telnet, TCP, DNS, HTTP and TLS diagnostics | RDP, VNC, SSH tunnels, general serial access and local ICMP ping are unavailable. |
+
+Mobile clients show the temperature of the selected Linux host. For connectivity checks on iOS and HarmonyOS, test a TCP port or run ping from a connected Linux host. Mobile clients support single-file SFTP uploads and downloads. SCP, split panes in the file browser, remote editing, resumable transfers and relays between hosts require the desktop client.
 
 ## Local terminal and monitoring on Mac
 
 Click **本机终端** in the sidebar to open your login shell in your home directory. You can use it without SSH, Remote Login or stored credentials. Click the same entry to return to an open session.
 
-The sidebar shows CPU, memory, system disk usage and network throughput. Click **监控** above the terminal for graphs, system information and alerts. Samples refresh every five seconds by default while the terminal or its dashboard is visible. Exiting the shell stops sampling. Reopening starts a new shell without replaying commands.
+The right panel shows CPU usage, device temperature, memory, system disk usage and network throughput. In a narrow window, click **展开设备看板** to reopen it. Click **监控** above the terminal for graphs, system information and alerts. Samples refresh every five seconds by default while the terminal or its dashboard is visible. Exiting the shell stops sampling. Reopening starts a new shell without replaying commands.
 
 WYL Ops excludes local input from its command history. Your shell's own history settings still apply. Memory use is an estimate excluding file cache. Disk use reflects APFS shared space. Network totals include all non-loopback interfaces.
 
@@ -43,13 +60,17 @@ The 25 desktop screenshots below were taken on macOS. Host addresses, account na
 
 ## Features
 
+This list covers the full product. See [platform support](#platform-support) for differences between clients. The Chinese guides cover [terminals](guides/sessions.md), [files and monitoring](guides/files-monitor.md) and [deployments and diagnostics](guides/operations.md).
+
 | Area | What you can do |
 | --- | --- |
 | Connections | Group hosts by project and environment, search recent and favorite hosts, save workspaces and import or export connections in bulk. |
+| [Local Mac terminal](#local-terminal-and-monitoring-on-mac) | Open an interactive login shell as the current user, resize it and monitor the Mac without SSH. |
 | SSH terminal | Open tabs, split panes vertically or horizontally, use focus mode and set up keepalives and reconnection attempts. Running a command on multiple hosts requires confirmation. |
 | Commands and recording | Search 31 built-in command notes, define commands with parameters, use completion, history and macros, and record or replay terminal output. |
 | File transfers | Use SFTP or SCP in two or four panes. Drag files, set the number of concurrent transfers, resume SFTP transfers, copy between servers via the client and verify SHA-256 checksums. |
 | Remote editing | Preview files, choose a text encoding, highlight syntax and compare changes line by line. The editor checks for remote changes before saving. |
+| [Device temperature](#device-temperature) | Track the current temperature in °C, its sensor source and recent readings on a local Mac or a Linux host reached over SSH from any client. |
 | Monitoring and alerts | Track CPU, load, memory, filesystem usage, disk I/O and traffic by interface. Set alert thresholds, durations and recovery conditions. |
 | Service diagnostics | Inspect systemd unit status, exit details, logs, processes, listening ports and free disk space. |
 | Network diagnostics | Run ping, TCP port tests, DNS queries and traceroute. Inspect HTTP timings and TLS certificates. Run MTR and packet captures on a connected Linux host and download PCAP files. |
@@ -57,7 +78,9 @@ The 25 desktop screenshots below were taken on macOS. Host addresses, account na
 | Remote desktops | Connect over RDP or VNC, directly or through an SSH gateway. RDP supports Chinese input, clipboard sharing and file transfers. |
 | Other connections and mounts | Use Telnet, serial consoles and SSHFS mounts on macOS, subject to hardware, platform and local tool requirements. |
 | Offline installation | Identify the target system, verify DEB or RPM packages, check dependencies and confirm installation. The client cleans up temporary files afterward. |
+| Environment setup | Inspect installed runtimes and middleware, select packages and sources, run preflight checks, review scripts, deploy and verify the results on each host. |
 | Deployments | Configure environments, verify packages, check each host, confirm production releases, roll out updates, review health checks and roll back application packages. |
+| Workspaces and offline demo | Save sessions, split layouts and SFTP directories. Explore the interface with sample data in offline demo mode, which blocks live connections. |
 | Credentials and preferences | Verify host fingerprints, optionally store credentials locally with encryption, choose light or dark mode, select a terminal palette and check for shortcut conflicts. |
 
 ## Windows Remote Desktop
@@ -77,6 +100,16 @@ Use the Chinese input button to type with your local input method and send text 
 The root filesystem in this screenshot is **90%** full with **5.99 GiB** free. The timestamp in the lower right shows when the client last collected a sample.
 
 ![CPU, memory, network throughput and root filesystem usage](screenshots/monitor.png)
+
+### Device temperature
+
+Check the temperature and sensor source in the terminal’s right panel or in **监控 → 实时概览** (Monitor → Overview). Open **CPU 与负载** (CPU and load) to compare temperature and CPU utilization over time. On mobile, tap the temperature or **监控** above the terminal. The screenshot above shows an earlier version.
+
+- **Local Mac** readings come from a bundled, read-only utility that queries AppleSMC for CPU sensors. Depending on your Mac, the label may identify a package, average, core or proximity sensor. No additional temperature software is required.
+- **Linux over SSH** works on all five clients. WYL Ops reads `/sys/class/hwmon` and `/sys/class/thermal` over the current SSH connection. It selects the highest reading among identified CPU sensors. If it cannot identify a CPU sensor, it shows the highest other valid reading and its source. No agent or `lm-sensors` installation is required.
+- **不可用** means the reading is unavailable. Some machines, VMs and containers expose no readable sensors, or the current user may lack access. Missing readings leave gaps in the graph while other metrics continue to update. Sensors visible inside a container may belong to the host.
+
+The dashboard samples the selected session every five seconds by default and retains the latest 40 samples. You can pause, resume or refresh it manually. Alert rules cover CPU usage, memory usage, system disk usage and inbound network traffic. Temperature is available for display only.
 
 ### CPU and memory
 
@@ -130,11 +163,11 @@ The tunnel manager lists active forwards, port conflicts and jump hosts. New tun
 
 ## File transfers
 
-Local files appear on the left and remote files on the right. Select the 2×2 grid to browse four directories at once. You can resume interrupted SFTP transfers from the queue.
+On desktop, local files appear on the left and remote files on the right. Select the 2×2 grid to browse four directories at once. You can resume interrupted SFTP transfers from the queue.
 
 ![SFTP and SCP file browser controls](screenshots/files.png)
 
-The monitoring and transfer preferences control the sampling interval and how SFTP handles files with the same name. The client shown here asks before overwriting a file.
+Preferences include the monitoring interval and a file conflict option. In this version, check the transfer queue for confirmation prompts even after choosing a preference.
 
 ![Sampling interval and SFTP file conflict settings](screenshots/transfers.png)
 
@@ -212,7 +245,7 @@ The [interface prototypes](design-src/README.en.md) use sample data. You can pre
 
 ### Run the desktop app from source
 
-Install Node.js 22.12 or later, npm and the system OpenSSH client. Run these commands from the project root. The macOS build was tested with Node.js 22.14.
+Install Node.js 22.12 or later, npm and the system OpenSSH client. Run these commands from the project root. The macOS build was tested with Node.js 22.14. On a Mac, install Xcode Command Line Tools first (`xcode-select --install`). The `npm ci` postinstall step uses `xcrun clang` to compile the bundled temperature utility.
 
 ```bash
 npm ci
@@ -230,6 +263,8 @@ Run these commands from the project root. Run `npm ci` before your first build.
 | --- | --- |
 | Check types | `npm run typecheck` |
 | Run local tests | `npm test` |
+| Check the Electron UI after building | `./node_modules/.bin/electron scripts/verify-ui.mjs` |
+| Run Linux integration tests with Docker and the test images | `npm run test:linux` |
 | Test the Mac terminal and dashboard in Electron | `npm run test:mac-local` |
 | Build the macOS app bundle | `npm run pack:mac` |
 | Package the macOS app | `npm run dist:mac` |
@@ -247,15 +282,21 @@ The iOS and HarmonyOS builds are for development. Sign the IPA or HAP before ins
 
 - **Android** requires JDK 17 and Android SDK 35. On Windows, replace `./android/gradlew` with `android\gradlew.bat`.
 - **iOS** requires Xcode on a Mac for local simulator builds. You can also run [Package iOS](.github/workflows/package-ios.yml) manually in GitHub Actions to produce a simulator app for Apple silicon, an unsigned IPA and an Xcode archive. To test on an iPhone, open `ios/WylOps.xcodeproj` in Xcode and configure signing.
-- **HarmonyOS NEXT** was built with Command Line Tools 6.1.1.280 for macOS and JDK 17. Set `HARMONY_CLI` to the extracted `command-line-tools` directory. On the first build, the [native dependency script](harmonyos/scripts/build-native-deps.sh) downloads and verifies OpenSSL and libssh2, then compiles both libraries for ARM64 and x86_64. The release and debug HAP files include both architectures. The default output directory is `release/mobile-0.1.2/`.
+- **HarmonyOS NEXT** was built with Command Line Tools 6.1.1.280 for macOS and JDK 17. Set `HARMONY_CLI` to the extracted `command-line-tools` directory. On the first build, the [native dependency script](harmonyos/scripts/build-native-deps.sh) downloads and verifies OpenSSL and libssh2, then compiles both libraries for ARM64 and x86_64. The release and debug HAP files include both architectures. The default output directory is `release/mobile-1.0.0/`.
 
 On macOS, the [Xcode helper](scripts/install-xcode-to-wyl.sh) reuses an existing Xcode installation or calls `xcodes` before building the simulator app. The [DevEco Studio helper](scripts/install-deveco-from-archive.sh) accepts a local DMG or ZIP file and starts the HarmonyOS build. Set `WYL_INSTALL_ROOT` to choose where new tools are installed.
 
 ### iPhone simulator
 
-This is the first launch of 0.1.0 on an iPhone simulator. Tap **新建连接** to add a server or **启用离线演示模式** to explore the app offline.
+This screenshot shows the first launch of an earlier build on an iPhone simulator. Tap **新建连接** to add a server or **启用离线演示模式** to explore the app offline.
 
 <img src="screenshots/ios-simulator.png" width="330" alt="WYL Ops on an iPhone simulator with options to add a host or try the offline demo">
+
+## What we tested for v1.0.0
+
+- On an M4 Mac, we checked local shell input and output, window interaction, sampling, pause, refresh, exit and reopening. We read real CPU temperatures. The Intel build ran under Rosetta on that Mac. Sensor behavior on Intel hardware still needs verification.
+- A loopback SSH test with simulated Linux sensor files covered CPU priority, fallback sensors and missing readings. On real hosts, sensor access depends on drivers and permissions.
+- The Windows installer ran and opened a window on GitHub Actions. Android JVM and iOS Swift core tests ran locally. Physical phones, serial and Bluetooth devices, live SSHFS mounts and remote desktop servers still require testing in the target environment.
 
 ## Report a problem
 

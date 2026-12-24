@@ -1,6 +1,10 @@
 # WYL Ops
 
-简体中文 · [English](README.en.md) · [下载客户端](#下载客户端) · [功能清单](#功能清单) · [开发者指南](#开发者指南)
+简体中文 · [English](README.en.md) · [下载客户端](#下载客户端) · [功能清单](#功能清单) · [平台差异](#平台差异) · [设备温度](#设备温度) · [开发者指南](#开发者指南)
+
+**使用手册**　[连接、终端与设置](guides/sessions.md) · [文件、监控与远程桌面](guides/files-monitor.md) · [部署、网络与排查](guides/operations.md)
+
+WYL Ops v1.0.0 提供 macOS、Windows、Android、iOS 和 HarmonyOS NEXT 客户端。五个平台都能通过 SSH 查看 Linux 主机的温度与来源。Mac 用户也可以直接打开[本机终端](#这台-mac-的终端与监控)，同时查看这台电脑的运行状态。
 
 我平时在 Mac 上用 WYL Ops 管服务器。常连的 Linux 和 Windows 机器都放在左边，按开发、测试、生产分了组。有时候记不清机器名，只记得 IP 的最后几位，输进去也能搜到。
 
@@ -10,28 +14,41 @@
 
 ## 下载客户端
 
-下载对应系统的安装包，按提示安装即可。无需安装 Node.js 或运行 npm 命令。
+选择对应系统的 v1.0.0 安装包。使用客户端无需安装 Node.js。iOS 和鸿蒙提供开发包，真机安装前需要签名。
 
 | 电脑或手机 | 下载安装包 | 安装方法 |
 | --- | --- | --- |
-| Windows 10 / 11，64 位 Intel 或 AMD | [Windows 安装程序](https://github.com/wyl1924/wyl-ops/releases/download/v0.1.2/WYL-Ops-0.1.2-windows-x64.exe) | 双击 EXE，按提示选择安装目录。连接 SSH 需要系统的 OpenSSH 客户端 |
-| Mac，Apple 芯片（M 系列） | [Mac 版 DMG](https://github.com/wyl1924/wyl-ops/releases/download/v0.1.3/WYL-Ops-0.1.3-mac-arm64.dmg) | macOS 13 及以上。打开 DMG，把 WYL Ops 拖进「应用程序」 |
-| Mac，Intel 处理器 | [Intel Mac 版 DMG](https://github.com/wyl1924/wyl-ops/releases/download/v0.1.3/WYL-Ops-0.1.3-mac-x64.dmg) | macOS 13 及以上。打开 DMG，把 WYL Ops 拖进「应用程序」 |
-| Android 8.0 及以上 | [安卓版 APK](https://github.com/wyl1924/wyl-ops/releases/download/v0.1.2/WYL-Ops-0.1.2-android.apk) | 在手机上打开 APK 安装。如果提示更新 Android System WebView，请先更新 |
+| Windows 10 / 11，64 位 Intel 或 AMD | [Windows 安装程序](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-windows-x64.exe) | 双击 EXE，按提示选择安装目录。连接 SSH 需要系统的 OpenSSH 客户端 |
+| Mac，Apple 芯片（M 系列） | [Mac 版 DMG](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-mac-arm64.dmg) | macOS 13 及以上。打开 DMG，把 WYL Ops 拖进「应用程序」 |
+| Mac，Intel 处理器 | [Intel Mac 版 DMG](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-mac-x64.dmg) | macOS 13 及以上。打开 DMG，把 WYL Ops 拖进「应用程序」 |
+| Android 8.0 及以上 | [安卓版 APK](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-android.apk) | 打开 APK 安装（`versionCode 4`）。如果提示更新 Android System WebView，请先更新 |
+| iOS 16 及以上 | [未签名 IPA](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-ios-unsigned.ipa) · [Xcode 归档](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-ios.xcarchive.zip) | 真机使用前需配置签名和描述文件。归档供开发者在 Xcode 中导出 |
+| iOS 模拟器 | [ARM64 模拟器包](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-ios-simulator-arm64.zip) | 在 Apple 芯片 Mac 上解压，将应用拖进已启动的 iOS 模拟器 |
+| 鸿蒙 HarmonyOS NEXT（API 12） | [未签名发布 HAP](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-harmonyos-release-unsigned.hap) · [未签名模拟器调试 HAP](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-harmonyos-simulator-debug-unsigned.hap) | 在 DevEco Studio 中配置签名后安装到真机。调试包供模拟器使用 |
 
 Mac 上点左上角的苹果菜单，打开「关于本机」，就能看到芯片或处理器型号。
 
-[Mac 版 0.1.3 发布说明](https://github.com/wyl1924/wyl-ops/releases/tag/v0.1.3) · [Mac SHA-256](https://github.com/wyl1924/wyl-ops/releases/download/v0.1.3/SHA256SUMS.txt)
-
-[0.1.2 发布说明](https://github.com/wyl1924/wyl-ops/releases/tag/v0.1.2) · [下载 SHA-256 校验值](https://github.com/wyl1924/wyl-ops/releases/download/v0.1.2/SHA256SUMS.txt)
+[v1.0.0 发布说明](https://github.com/wyl1924/wyl-ops/releases/tag/v1.0.0) · [全部文件的 SHA-256 校验值](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/SHA256SUMS.txt) · [下载源码](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-source.zip)
 
 Mac 版仅做了本地签名，未经 Apple 公证。Windows 版没有代码签名证书。首次打开时系统可能会提示无法验证开发者。
+
+## 平台差异
+
+| 客户端 | 连接与操作 | 使用限制 |
+| --- | --- | --- |
+| macOS | 本机终端与监控、SSH、SFTP/SCP、Telnet、RDP、VNC、隧道、串口 | 本机温度取决于硬件。将远程目录挂载到访达需另装 macFUSE 和 sshfs |
+| Windows | 系统 OpenSSH、SFTP/SCP、Telnet、RDP、VNC、隧道 | 没有本机 Shell 和本机温度入口。能枚举 COM 端口，暂不能打开串口会话 |
+| Android | 内置 SSH、SFTP、Telnet、跳板链、隧道、RDP、USB 串口和已配对的经典蓝牙 SPP | 文件通过系统选择器读写。串口需要兼容设备和访问权限 |
+| iOS | SSH 密码或 Ed25519 私钥认证、SFTP、Telnet、TCP、DNS、HTTP 和 TLS 诊断 | 暂无 RDP、VNC、SSH 隧道、通用串口和本机 ICMP Ping |
+| HarmonyOS NEXT | 原生 libssh2、SFTP、Telnet、TCP、DNS、HTTP 和 TLS 诊断 | 暂无 RDP、VNC、SSH 隧道、通用串口和本机 ICMP Ping |
+
+手机端显示的是所选 Linux 主机的温度。测试连通性时，iOS 和鸿蒙用户可以改测 TCP 端口，或从已连接的 Linux 主机发起 Ping。手机端支持 SFTP 单文件上传和下载。SCP、双栏、四窗格、在线编辑、断点续传和跨主机中转仅限桌面端。
 
 ## 这台 Mac 的终端与监控
 
 点击左侧「本机终端」，即可用当前 macOS 账户的登录 Shell 在主目录中运行命令。无需配置 SSH、开启远程登录或保存密码。再次点击会返回同一会话。
 
-右侧显示 CPU、内存、系统盘和网络速率。点击终端上方的「监控」查看趋势、系统信息和告警。窗口较窄时，可点击「展开设备看板」。默认每 5 秒采样一次，仅在查看该终端或对应监控页时刷新。退出 Shell 后停止采样，重新打开不会重放命令。
+右侧显示 CPU、设备温度、内存、系统盘和网络速率。点击终端上方的「监控」查看趋势、系统信息和告警。窗口较窄时，可点击「展开设备看板」。默认每 5 秒采样一次，仅在查看该终端或对应监控页时刷新。退出 Shell 后停止采样，重新打开不会重放命令。
 
 WYL Ops 不记录本机终端输入，Shell 自身的历史设置仍然生效。内存为排除文件缓存的估算值，系统盘按 APFS 共享空间计算，网络速率汇总所有非回环接口。
 
@@ -43,13 +60,17 @@ WYL Ops 不记录本机终端输入，Shell 自身的历史设置仍然生效。
 
 ## 功能清单
 
+下表汇总各客户端的功能，适用范围见[平台差异](#平台差异)。按操作步骤查阅[连接与终端](guides/sessions.md)、[文件与监控](guides/files-monitor.md)或[部署与排查](guides/operations.md)。
+
 | 模块 | 主要功能 |
 | --- | --- |
 | 连接管理 | 按项目和环境分组，搜索、收藏和查看最近使用的主机。保存工作区，批量导入或导出连接配置 |
+| [Mac 本机终端](#这台-mac-的终端与监控) | 当前账户登录 Shell、交互式终端、窗口尺寸同步和本机实时看板。无需 SSH |
 | SSH 终端 | 多标签、上下或左右分屏、专注模式、心跳保活和断线重连。在多台主机上执行同一条命令前需确认 |
 | 命令与录制 | 31 条内置命令笔记、自定义参数、命令补全、历史记录、宏、终端录制和只读回放 |
 | 文件传输 | SFTP 和 SCP、双栏和四窗格、拖放、并发传输、SFTP 断点续传、通过本机在两台服务器之间传文件、SHA-256 校验 |
 | 远程编辑 | 支持多种文件编码、语法高亮、逐行对比和文件预览。保存时检查远端文件是否已被修改 |
+| [设备温度](#设备温度) | 显示当前摄氏温度、传感器来源和趋势。支持 Mac 本机与各平台连接的 Linux 主机 |
 | 监控与告警 | 查看 CPU、负载、内存、各挂载点容量、磁盘 I/O 和网卡流量。可设置告警阈值、持续时间和恢复条件 |
 | 服务排查 | 查看 systemd 服务状态、退出原因、日志、进程、监听端口和磁盘剩余空间 |
 | 网络诊断 | Ping、TCP 端口测试、DNS 查询、路由跟踪、HTTP 请求耗时和 TLS 证书检查。已连接的 Linux 主机还可运行 MTR 和抓包，抓包结果可下载为 PCAP |
@@ -57,7 +78,9 @@ WYL Ops 不记录本机终端输入，Shell 自身的历史设置仍然生效。
 | 远程桌面 | RDP、VNC、SSH 网关。RDP 支持中文输入、剪贴板同步和文件传输 |
 | 其他连接与挂载 | Telnet、串口控制台和 macOS SSHFS 挂载，具体取决于操作系统、硬件和本机安装的工具 |
 | 离线安装 | 检测目标系统，校验 DEB 或 RPM 软件包，检查依赖，确认安装后清理临时文件 |
+| 环境部署 | 盘点主机上的运行环境与中间件，选择组件和安装来源，预检、预览脚本、部署并核对各主机结果 |
 | 应用发布 | 环境配置、软件包校验、逐台预检、生产发布确认、滚动升级、健康检查、发布记录和应用回滚 |
+| 工作区与离线演示 | 保存已选会话、分屏布局和 SFTP 目录。用离线示例熟悉界面，演示模式下不建立真实连接 |
 | 凭据与偏好设置 | 核对主机指纹，可选在本机加密保存凭据。支持深浅主题、五套终端配色和快捷键冲突检查 |
 
 ## Windows 远程桌面
@@ -77,6 +100,16 @@ RDP 会话在独立的标签页中打开。顶部工具栏可以切换「自适�
 截图中，这台服务器的根分区已用 **90%**，还剩 **5.99 GiB**。右下角是最近一次采样时间。
 
 ![监控概览，包含 CPU、内存、网络收发速率和根分区用量](screenshots/monitor.png)
+
+### 设备温度
+
+在终端右侧看板或「监控 → 实时概览」查看温度与传感器来源。打开「CPU 与负载」可对照温度趋势和 CPU 使用率。手机端点终端上方的温度值或「监控」进入看板。上面的截图取自较早版本。
+
+- **Mac 本机**使用应用内置的只读采集工具，从 AppleSMC 读取可用的 CPU 传感器。不同机型可能显示封装、平均、核心或邻近温度，具体以来源标签为准。无需额外安装测温软件。
+- **Linux SSH** 在五个平台上都通过当前 SSH 会话读取 `/sys/class/hwmon` 和 `/sys/class/thermal`。优先显示已识别的 CPU 传感器中的最高读数。若未识别出 CPU 传感器，则显示其他有效读数中的最高值和实际来源。无需安装常驻代理或 `lm-sensors`。
+- **显示「不可用」**时，先查看提示。部分机型、虚拟机和容器没有暴露温度传感器，或当前用户无读取权限。缺失值会在曲线中留空，其他可读指标照常刷新。容器可见的传感器有可能属于宿主机。
+
+看板按当前会话采样，默认间隔 5 秒，趋势保留最近 40 个采样点。可暂停、继续或手动刷新。温度目前仅供查看，告警规则支持 CPU 使用率、内存占用、系统盘占用和网络入站速率。
 
 ### CPU 与内存
 
@@ -130,11 +163,11 @@ HTTP 检测分别记录 DNS 解析、TCP 连接、TLS 握手、收到首字节�
 
 ## 文件传输
 
-左栏是本机目录，右栏是远程目录。需要同时打开多个目录时，点「2×2 网格」切换到四窗格。SFTP 传输中断后，可以在队列中续传。
+桌面版左栏是本机目录，右栏是远程目录。需要同时打开多个目录时，点「2×2 网格」切换到四窗格。SFTP 传输中断后，可以在队列中续传。
 
 ![SFTP 和 SCP 文件管理工具栏](screenshots/files.png)
 
-「设置」里的「监测与传输」可以调整监控采样间隔，以及遇到同名文件时的处理方式。图中选的是每次询问。
+「偏好设置 → 监测与传输」可以调整采样间隔，也有同名文件处理选项。当前版本遇到冲突时仍需查看队列提示。详见[传输、预览与编辑](guides/files-monitor.md#文件管理)。
 
 ![监控采样间隔和 SFTP 同名文件处理方式](screenshots/transfers.png)
 
@@ -212,7 +245,7 @@ macOS 默认用 `⌘B` 切换主机列表，`⌘I` 切换右侧看板。修改�
 
 ### 从源码运行桌面版
 
-先安装 Node.js 22.12 或更高版本、npm 和系统 OpenSSH 客户端，再从项目根目录运行以下命令。macOS 构建使用的是 Node.js 22.14。
+先安装 Node.js 22.12 或更高版本、npm 和系统 OpenSSH 客户端，再从项目根目录运行以下命令。macOS 构建使用的是 Node.js 22.14。Mac 上请先安装 Xcode Command Line Tools（`xcode-select --install`），`npm ci` 会调用 `xcrun clang` 编译内置温度采集工具。
 
 ```bash
 npm ci
@@ -230,6 +263,8 @@ npm run desktop
 | --- | --- |
 | 类型检查 | `npm run typecheck` |
 | 运行本地测试 | `npm test` |
+| 构建后执行 Electron 界面检查 | `./node_modules/.bin/electron scripts/verify-ui.mjs` |
+| 运行 Linux 集成测试，需要本机 Docker 和测试镜像 | `npm run test:linux` |
 | 实测 Mac 本机终端与监控 | `npm run test:mac-local` |
 | 构建 macOS 应用目录 | `npm run pack:mac` |
 | 构建 macOS 安装包 | `npm run dist:mac` |
@@ -247,15 +282,21 @@ iOS 和鸿蒙目前提供开发构建。未签名的 IPA 和 HAP 需要开发者
 
 - **Android** 需要 JDK 17 和 Android SDK 35。Windows 下把表中的 `./android/gradlew` 换成 `android\gradlew.bat`。
 - **iOS** 在 Mac 上安装完整的 Xcode 后，可以运行上面的脚本构建模拟器版。也可以在 GitHub Actions 手动运行 [Package iOS](.github/workflows/package-ios.yml)，获得 Apple 芯片 Mac 使用的模拟器包、未签名 IPA 和 Xcode 归档。真机调试时，用 Xcode 打开 `ios/WylOps.xcodeproj` 并配置签名。
-- **鸿蒙 HarmonyOS NEXT** 用 Mac 版 Command Line Tools 6.1.1.280 和 JDK 17 构建。将 `HARMONY_CLI` 指向解压后的 `command-line-tools` 目录。第一次运行时，[原生依赖脚本](harmonyos/scripts/build-native-deps.sh) 会下载并校验 OpenSSL 和 libssh2，再分别编译 ARM64 和 x86_64 两套库。两个 HAP 都包含这两种架构，默认保存在 `release/mobile-0.1.2/`。
+- **鸿蒙 HarmonyOS NEXT** 用 Mac 版 Command Line Tools 6.1.1.280 和 JDK 17 构建。将 `HARMONY_CLI` 指向解压后的 `command-line-tools` 目录。第一次运行时，[原生依赖脚本](harmonyos/scripts/build-native-deps.sh) 会下载并校验 OpenSSL 和 libssh2，再分别编译 ARM64 和 x86_64 两套库。两个 HAP 都包含这两种架构，默认保存在 `release/mobile-1.0.0/`。
 
 在 Mac 上，[Xcode 安装脚本](scripts/install-xcode-to-wyl.sh) 会先查找已有的 Xcode，找不到时调用 `xcodes` 安装，然后构建模拟器版。[DevEco Studio 安装脚本](scripts/install-deveco-from-archive.sh) 接收本地 DMG 或 ZIP 文件路径，安装后开始构建鸿蒙版。要把工具装在其他磁盘上，先设置 `WYL_INSTALL_ROOT`。
 
 ### iPhone 模拟器
 
-这是 0.1.0 在 iPhone 模拟器上第一次启动时的界面。点「新建连接」可以添加自己的服务器，也可以先用「启用离线演示模式」看看各个页面。
+下图展示了较早版本在 iPhone 模拟器上第一次启动时的界面。点「新建连接」可以添加自己的服务器，也可以先用「启用离线演示模式」看看各个页面。
 
 <img src="screenshots/ios-simulator.png" width="330" alt="iPhone 模拟器中首次启动 WYL Ops，显示添加第一台主机和离线演示入口">
+
+## v1.0.0 验证范围
+
+- Mac 本机终端在 M4 上测过输入输出、窗口交互、采样、暂停、刷新、退出和重开，读到了实际 CPU 温度。Intel 版在同一台 Mac 上通过 Rosetta 验证，尚未在 Intel 硬件上验证传感器。
+- Linux 温度采集用回环 SSH 和模拟传感器文件检查了 CPU 优先、其他传感器回退和缺少读数三种情况。实际服务器能否读到温度取决于驱动和权限。
+- Windows 安装程序已在 GitHub Actions 中安装并启动窗口。Android 运行了 JVM 单元测试，iOS 运行了 Swift 核心测试。移动端真机、物理串口和蓝牙设备、实际 SSHFS 挂载及各类远程桌面服务端仍需按环境验证。
 
 ## 反馈问题
 
