@@ -35,6 +35,7 @@ struct Index {
   build() {
     Column() {
       Web({ src: $rawfile('web/index.html'), controller: this.controller })
+        .defaultFocus(true)
         .width('100%')
         .height('100%')
         .backgroundColor('#0e131b')

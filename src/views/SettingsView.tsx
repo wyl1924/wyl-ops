@@ -130,7 +130,7 @@ export function SettingsView({
         <div>
           <h1 className="page-title">偏好设置</h1>
           <div className="page-hint">
-            WYL Ops {appInfo?.version || '1.0.0'} · {appInfo?.osName || '桌面端'} · 所有配置仅保存在本机，无云端同步
+            WYL Ops {appInfo?.version || '1.0.1'} · {appInfo?.osName || '桌面端'} · 所有配置仅保存在本机，无云端同步
           </div>
         </div>
         <div className="row">
@@ -255,6 +255,14 @@ export function SettingsView({
                 onChange={e => onChangePreferences({ terminalSemanticHighlight: e.target.checked })}
               />
               启用终端内容语义着色（按日志级别、时间戳、线程/PID、SQL、IP 与类名自动区分颜色，进入 vim/top 自动暂停）
+            </label>
+            <label className="checkbox-label">
+              <input
+                type="checkbox"
+                checked={preferences.terminalCompactDocker}
+                onChange={e => onChangePreferences({ terminalCompactDocker: e.target.checked })}
+              />
+              紧凑显示超宽的 docker ps 表格，端口按容器分行（关闭后新输出保留原排版）
             </label>
             <label className="checkbox-label">
               <input

@@ -98,25 +98,32 @@ private final class CitadelSshSession: SshSessionProtocol, @unchecked Sendable {
             terminalPixelHeight: 0,
             terminalModes: .init([:])
         )
-        Task {
-            do {
-                try await client.withPTY(pty) { inbound, outbound in
-                    self.stdinWriter = { text in
-                        try await outbound.write(ByteBuffer(string: text))
-                    }
-                    self.resizeHandler = { c, r in
-                        try? await outbound.changeSize(cols: c, rows: r, pixelWidth: 0, pixelHeight: 0)
-                    }
-                    for try await chunk in inbound {
-                        switch chunk {
-                        case .stdout(let b), .stderr(let b):
-                            onData(String(buffer: b))
+        // Let the web terminal take focus only once its first keystroke can be written.
+        try await withCheckedThrowingContinuation { (ready: CheckedContinuation<Void, Error>) in
+            Task {
+                var started = false
+                do {
+                    try await client.withPTY(pty) { inbound, outbound in
+                        self.stdinWriter = { text in
+                            try await outbound.write(ByteBuffer(string: text))
+                        }
+                        self.resizeHandler = { c, r in
+                            try? await outbound.changeSize(cols: c, rows: r, pixelWidth: 0, pixelHeight: 0)
+                        }
+                        started = true
+                        ready.resume()
+                        for try await chunk in inbound {
+                            switch chunk {
+                            case .stdout(let b), .stderr(let b):
+                                onData(String(buffer: b))
+                            }
                         }
                     }
+                    onExit("远端终端已退出")
+                } catch {
+                    if started { onExit("终端会话中断：\(error.localizedDescription)") }
+                    else { ready.resume(throwing: error) }
                 }
-                onExit("远端终端已退出")
-            } catch {
-                onExit("终端会话中断：\(error.localizedDescription)")
             }
         }
     }

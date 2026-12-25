@@ -78,6 +78,9 @@ public final class MainActivity extends Activity implements HostKeys.Store {
             });
         }
         setContentView(web);
+        // Let the selected terminal take hardware keyboard input even before a tap.
+        web.setFocusableInTouchMode(true);
+        web.requestFocus();
         web.loadUrl(LocalContent.INDEX);
     }
 

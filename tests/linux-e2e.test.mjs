@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import { connect } from '../desktop/transport/index.mjs'
 import { inspectLocalFile } from '../desktop/diagnostics.mjs'
 import { MONITOR_COMMAND, parseMonitor } from '../src/core/monitor.ts'
+import { buildStopProcessCommand, buildStopServiceCommand, parseTasks, TASKS_COMMAND } from '../src/core/linuxTasks.ts'
 import {
   buildCaptureCleanupCommand,
   buildCapturePreflightCommand,
@@ -168,6 +169,34 @@ test('Isolated Ubuntu 24.04 systemd lab: full F01-F15 E2E verification', { skip:
   assert.ok(metrics.memoryTotal > 0)
   assert.ok(metrics.diskTotal > 0)
   assert.ok(metrics.cpu !== null && metrics.cpu >= 0)
+
+  // Both targets are short-lived fixtures in the first disposable lab container.
+  const labExec = (...args) => execFileSync('docker', ['exec', c1, ...args], { encoding: 'utf8' }).trim()
+  const unit = 'wyl-task-stop.service'
+  labExec('systemd-run', '--quiet', '--unit', unit, '/bin/sleep', '120')
+  const pid = Number((await s1.exec('nohup sleep 120 </dev/null >/dev/null 2>&1 & echo $!')).stdout.trim())
+  const listTasks = async () => parseTasks((await s1.exec(TASKS_COMMAND, 15_000)).stdout)
+  const tasks = await listTasks()
+  const sleeper = tasks.processes.find(row => row.pid === pid)
+  assert.equal(sleeper?.name, 'sleep')
+  assert.equal(sleeper.user, 'ops')
+  assert.ok(sleeper.cpu !== null && sleeper.rssBytes > 0)
+  const service = tasks.services?.find(row => row.name === unit)
+  assert.ok(service)
+  const terminate = buildStopProcessCommand(sleeper)
+  const stop = buildStopServiceCommand(service)
+  for (const cmd of [terminate, stop]) {
+    const denied = await sLimited.exec(cmd, 15_000)
+    assert.notEqual(denied.code, 0)
+    assert.doesNotMatch(denied.stdout, /WYL_TASK_STOP_OK/)
+  }
+  const sent = await s1.exec(terminate)
+  assert.equal(sent.code, 0, sent.stderr)
+  assert.match(sent.stdout, /WYL_TASK_STOP_OK/)
+  assert.match(labExec('sh', '-c', stop), /WYL_TASK_STOP_OK/)
+  const afterStop = await listTasks()
+  assert.ok(!afterStop.processes.some(row => row.pid === pid))
+  assert.ok(!afterStop.services.some(row => row.name === unit))
 
   // 2. F02: SFTP Chinese path upload + SHA-256 + download roundtrip
   const cnLocal = join(work, '中文配置.txt')

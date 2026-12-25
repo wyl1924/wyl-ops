@@ -6,6 +6,27 @@ import { dirname, join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { MONITOR_COMMAND, parseMonitor } from '../src/core/monitor.ts'
 import { notes } from '../src/core/notes.ts'
+import { queryProcesses, type ProcessInfo } from '../src/core/tasks.ts'
+
+test('top filters the whole list before sorting, preserving unknown values and the raw sample', () => {
+  const base: ProcessInfo = {
+    pid: 120, user: 'ops', name: 'Worker', state: 'S', started: '1', cpu: 0, rssBytes: 1024, memPct: 1, elapsedSec: 60,
+  }
+  const rows = [
+    base,
+    { ...base, pid: 20, user: 'www-data', name: 'nginx', cpu: 127, rssBytes: 512 },
+    { ...base, pid: 5, cpu: null, rssBytes: null },
+    { ...base, pid: 80, name: 'api' },
+  ]
+  const pids = (tasks: ProcessInfo[]) => tasks.map(t => t.pid)
+  assert.deepEqual(pids(queryProcesses(rows, '', 'cpu', false)), [20, 80, 120, 5])
+  assert.deepEqual(pids(queryProcesses(rows, '', 'cpu', true)), [80, 120, 20, 5])
+  assert.deepEqual(pids(queryProcesses(rows, '  worker ', 'rssBytes', false)), [120, 5])
+  assert.deepEqual(pids(queryProcesses(rows, 'OPS', 'pid', true)), [5, 80, 120])
+  assert.deepEqual(pids(queryProcesses(rows, '20', 'rssBytes', true)), [20, 120])
+  assert.deepEqual(pids(queryProcesses(rows, 'missing', 'name', true)), [])
+  assert.deepEqual(pids(rows), [120, 20, 5, 80])
+})
 
 const noShell = process.platform === 'win32'
 const packet = (lines: string) => `WYL_METRICS_BEGIN\n${lines}\nWYL_METRICS_END`

@@ -4,7 +4,7 @@
 
 **使用手册**　[连接、终端与设置](guides/sessions.md) · [文件、监控与远程桌面](guides/files-monitor.md) · [部署、网络与排查](guides/operations.md)
 
-WYL Ops v1.0.0 提供 macOS、Windows、Android、iOS 和 HarmonyOS NEXT 客户端。五个平台都能通过 SSH 查看 Linux 主机的温度与来源。Mac 用户也可以直接打开[本机终端](#这台-mac-的终端与监控)，同时查看这台电脑的运行状态。
+WYL Ops v1.0.1 提供 macOS、Windows、Android、iOS 和 HarmonyOS NEXT 客户端。五个平台都能通过 SSH 查看 Linux 主机的温度与来源。Mac 用户也可以直接打开[本机终端](#这台-mac-的终端与监控)，同时查看这台电脑的运行状态。
 
 我平时在 Mac 上用 WYL Ops 管服务器。常连的 Linux 和 Windows 机器都放在左边，按开发、测试、生产分了组。有时候记不清机器名，只记得 IP 的最后几位，输进去也能搜到。
 
@@ -14,21 +14,23 @@ WYL Ops v1.0.0 提供 macOS、Windows、Android、iOS 和 HarmonyOS NEXT 客户�
 
 ## 下载客户端
 
-选择对应系统的 v1.0.0 安装包。使用客户端无需安装 Node.js。iOS 和鸿蒙提供开发包，真机安装前需要签名。
+v1.0.1 改进了终端光标定位和超宽 `docker ps` 表格的显示，并在「监控」中新增[进程与服务](guides/files-monitor.md#进程与服务)。
+
+选择对应系统的 v1.0.1 安装包。使用客户端无需安装 Node.js。iOS 和鸿蒙提供开发包，真机安装前需要签名。
 
 | 电脑或手机 | 下载安装包 | 安装方法 |
 | --- | --- | --- |
-| Windows 10 / 11，64 位 Intel 或 AMD | [Windows 安装程序](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-windows-x64.exe) | 双击 EXE，按提示选择安装目录。连接 SSH 需要系统的 OpenSSH 客户端 |
-| Mac，Apple 芯片（M 系列） | [Mac 版 DMG](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-mac-arm64.dmg) | macOS 13 及以上。打开 DMG，把 WYL Ops 拖进「应用程序」 |
-| Mac，Intel 处理器 | [Intel Mac 版 DMG](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-mac-x64.dmg) | macOS 13 及以上。打开 DMG，把 WYL Ops 拖进「应用程序」 |
-| Android 8.0 及以上 | [安卓版 APK](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-android.apk) | 打开 APK 安装（`versionCode 5`）。如果提示更新 Android System WebView，请先更新 |
-| iOS 16 及以上 | [未签名 IPA](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-ios-unsigned.ipa) · [Xcode 归档](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-ios.xcarchive.zip) | 真机使用前需配置签名和描述文件。归档供开发者在 Xcode 中导出 |
-| iOS 模拟器 | [ARM64 模拟器包](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-ios-simulator-arm64.zip) | 在 Apple 芯片 Mac 上解压，将应用拖进已启动的 iOS 模拟器 |
-| 鸿蒙 HarmonyOS NEXT（API 12） | [未签名发布 HAP](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-harmonyos-release-unsigned.hap) · [未签名模拟器调试 HAP](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-harmonyos-simulator-debug-unsigned.hap) | 在 DevEco Studio 中配置签名后安装到真机。调试包供模拟器使用 |
+| Windows 10 / 11，64 位 Intel 或 AMD | [Windows 安装程序](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.1/WYL-Ops-1.0.1-windows-x64.exe) | 双击 EXE，按提示选择安装目录。连接 SSH 需要系统的 OpenSSH 客户端 |
+| Mac，Apple 芯片（M 系列） | [Mac 版 DMG](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.1/WYL-Ops-1.0.1-mac-arm64.dmg) | macOS 13 及以上。打开 DMG，把 WYL Ops 拖进「应用程序」 |
+| Mac，Intel 处理器 | [Intel Mac 版 DMG](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.1/WYL-Ops-1.0.1-mac-x64.dmg) | macOS 13 及以上。打开 DMG，把 WYL Ops 拖进「应用程序」 |
+| Android 8.0 及以上 | [安卓版 APK](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.1/WYL-Ops-1.0.1-android.apk) | 打开 APK 安装（`versionCode 6`）。如果提示更新 Android System WebView，请先更新 |
+| iOS 16 及以上 | [未签名 IPA](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.1/WYL-Ops-1.0.1-ios-unsigned.ipa) · [Xcode 归档](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.1/WYL-Ops-1.0.1-ios.xcarchive.zip) | 真机使用前需配置签名和描述文件。归档供开发者在 Xcode 中导出 |
+| iOS 模拟器 | [ARM64 模拟器包](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.1/WYL-Ops-1.0.1-ios-simulator-arm64.zip) | 在 Apple 芯片 Mac 上解压，将应用拖进已启动的 iOS 模拟器 |
+| 鸿蒙 HarmonyOS NEXT（API 12） | [未签名发布 HAP](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.1/WYL-Ops-1.0.1-harmonyos-release-unsigned.hap) · [未签名模拟器调试 HAP](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.1/WYL-Ops-1.0.1-harmonyos-simulator-debug-unsigned.hap) | 在 DevEco Studio 中配置签名后安装到真机。调试包供模拟器使用 |
 
 Mac 上点左上角的苹果菜单，打开「关于本机」，就能看到芯片或处理器型号。
 
-[v1.0.0 发布说明](https://github.com/wyl1924/wyl-ops/releases/tag/v1.0.0) · [全部文件的 SHA-256 校验值](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/SHA256SUMS.txt) · [下载源码](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-source.zip)
+[v1.0.1 发布说明](https://github.com/wyl1924/wyl-ops/releases/tag/v1.0.1) · [全部文件的 SHA-256 校验值](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.1/SHA256SUMS.txt) · [下载源码](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.1/WYL-Ops-1.0.1-source.zip)
 
 Windows 版没有代码签名证书，首次打开时系统可能会提示无法验证开发者。
 
@@ -82,6 +84,7 @@ WYL Ops 不记录本机终端输入，Shell 自身的历史设置仍然生效。
 | 远程编辑 | 支持多种文件编码、语法高亮、逐行对比和文件预览。保存时检查远端文件是否已被修改 |
 | [设备温度](#设备温度) | 显示当前摄氏温度、传感器来源和趋势。支持 Mac 本机与各平台连接的 Linux 主机 |
 | 监控与告警 | 查看 CPU、负载、内存、各挂载点容量、磁盘 I/O 和网卡流量。可设置告警阈值、持续时间和恢复条件 |
+| [进程与服务](guides/files-monitor.md#进程与服务) | 按 CPU 或内存占用查进程，查看运行中的服务。核对设备和目标后可结束进程或停止服务 |
 | 服务排查 | 查看 systemd 服务状态、退出原因、日志、进程、监听端口和磁盘剩余空间 |
 | 网络诊断 | Ping、TCP 端口测试、DNS 查询、路由跟踪、HTTP 请求耗时和 TLS 证书检查。已连接的 Linux 主机还可运行 MTR 和抓包，抓包结果可下载为 PCAP |
 | SSH 隧道 | 本地转发、远程转发、动态 SOCKS5 代理、ProxyJump 多跳连接，通过本地隧道访问网页 |
@@ -110,6 +113,12 @@ RDP 会话在独立的标签页中打开。顶部工具栏可以切换「自适�
 截图中，这台服务器的根分区已用 **90%**，还剩 **5.99 GiB**。右下角是最近一次采样时间。
 
 ![监控概览，包含 CPU、内存、网络收发速率和根分区用量](screenshots/monitor.png)
+
+### 进程与服务
+
+打开「监控 → 进程与服务」，可像使用 `top` 一样查看 CPU 和内存占用，按进程名、PID 或用户搜索。切到「运行中的服务」可查看 Linux 的 systemd 系统服务或 Mac 当前用户的 launchd 服务。
+
+点「结束进程」或「停止服务」后，先核对弹窗中的设备和目标。操作使用当前账户权限，不会自动提权。Mac 上关闭的是当前服务进程，系统可能再次启动它。详见[操作说明](guides/files-monitor.md#进程与服务)。
 
 ### 设备温度
 
@@ -295,7 +304,7 @@ iOS 和鸿蒙目前提供开发构建。未签名的 IPA 和 HAP 需要开发者
 
 - **Android** 需要 JDK 17 和 Android SDK 35。Windows 下把表中的 `./android/gradlew` 换成 `android\gradlew.bat`。
 - **iOS** 在 Mac 上安装完整的 Xcode 后，可以运行上面的脚本构建模拟器版。也可以在 GitHub Actions 手动运行 [Package iOS](.github/workflows/package-ios.yml)，获得 Apple 芯片 Mac 使用的模拟器包、未签名 IPA 和 Xcode 归档。真机调试时，用 Xcode 打开 `ios/WylOps.xcodeproj` 并配置签名。
-- **鸿蒙 HarmonyOS NEXT** 用 Mac 版 Command Line Tools 6.1.1.280 和 JDK 17 构建。将 `HARMONY_CLI` 指向解压后的 `command-line-tools` 目录。第一次运行时，[原生依赖脚本](harmonyos/scripts/build-native-deps.sh) 会下载并校验 OpenSSL 和 libssh2，再分别编译 ARM64 和 x86_64 两套库。两个 HAP 都包含这两种架构，默认保存在 `release/mobile-1.0.0/`。
+- **鸿蒙 HarmonyOS NEXT** 用 Mac 版 Command Line Tools 6.1.1.280 和 JDK 17 构建。将 `HARMONY_CLI` 指向解压后的 `command-line-tools` 目录。第一次运行时，[原生依赖脚本](harmonyos/scripts/build-native-deps.sh) 会下载并校验 OpenSSL 和 libssh2，再分别编译 ARM64 和 x86_64 两套库。两个 HAP 都包含这两种架构，默认保存在 `release/mobile-1.0.1/`。
 
 在 Mac 上，[Xcode 安装脚本](scripts/install-xcode-to-wyl.sh) 会先查找已有的 Xcode，找不到时调用 `xcodes` 安装，然后构建模拟器版。[DevEco Studio 安装脚本](scripts/install-deveco-from-archive.sh) 接收本地 DMG 或 ZIP 文件路径，安装后开始构建鸿蒙版。要把工具装在其他磁盘上，先设置 `WYL_INSTALL_ROOT`。
 
@@ -305,7 +314,9 @@ iOS 和鸿蒙目前提供开发构建。未签名的 IPA 和 HAP 需要开发者
 
 <img src="screenshots/ios-simulator.png" width="330" alt="iPhone 模拟器中首次启动 WYL Ops，显示添加第一台主机和离线演示入口">
 
-## v1.0.0 验证范围
+## 验证范围
+
+本次终端回归覆盖首个提示符、首字符输入、重新连接、分屏和窄窗口。进程与服务测试覆盖停止前确认和取消。以下是 v1.0.0 的验证记录。
 
 - Mac 本机终端在 M4 上测过输入输出、窗口交互、采样、暂停、刷新、退出和重开，读到了实际 CPU 温度。Intel 版在同一台 Mac 上通过 Rosetta 验证，尚未在 Intel 硬件上验证传感器。
 - Linux 温度采集用回环 SSH 和模拟传感器文件检查了 CPU 优先、其他传感器回退和缺少读数三种情况。实际服务器能否读到温度取决于驱动和权限。

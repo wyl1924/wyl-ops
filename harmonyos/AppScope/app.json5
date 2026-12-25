@@ -2,8 +2,8 @@
   "app": {
     "bundleName": "cn.wyl.ops",
     "vendor": "wyl",
-    "versionCode": 1000101,
-    "versionName": "1.0.0",
+    "versionCode": 1000102,
+    "versionName": "1.0.1",
     "icon": "$media:app_icon",
     "label": "$string:app_name"
   }

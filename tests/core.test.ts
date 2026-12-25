@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { OutputBatcher } from '../src/core/batcher.ts'
+import { DockerTableLayout } from '../src/core/dockerTable.ts'
 import { formatIronRdpError, IronErrorKind, nextRdpRetry } from '../src/core/rdpClient.ts'
 import { canUseRdpPassword } from '../src/core/rdpLogin.ts'
 import {
@@ -20,6 +21,7 @@ import {
   DEFAULT_HEALTH_CHECK,
   expandCommandTemplate,
   extractTemplateParams,
+  normalizeStore,
   redactLogText,
 } from '../src/core/store.ts'
 import type { AppPackage, EnvironmentConfig, HostProfile } from '../src/core/types.ts'
@@ -461,6 +463,71 @@ test('R04 live terminal highlighter: colors Java/MyBatis/syslog content lossless
 
   // Short interactive keystrokes pass untouched with zero delay
   assert.equal(hl.process('ls'), 'ls')
+  // A final prompt is often a short string immediately following a control sequence.
+  assert.equal(hl.process('\x1b[?2004h$ '), '\x1b[?2004h$ ')
+  assert.equal(hl.process('\x1b[?20'), '')
+  assert.equal(hl.process('04h# '), '\x1b[?2004h# ')
+  assert.equal(hl.process('\x1b[32mops\x1b[0m$ '), '\x1b[32mops\x1b[0m$ ')
+  assert.ok(hl.process('[::]:8010->8010/tcp').includes('\x1b[94m[::]:8010'))
+  const metrics = hl.process('load=12.5 elapsed:300ms 192.0.2.1:22 image-99')
+  assert.ok(metrics.includes('load=\x1b[93m12.5'))
+  assert.ok(metrics.includes('elapsed:\x1b[93m300ms'))
+  assert.ok(metrics.includes('\x1b[94m192.0.2.1:22'))
+  assert.ok(metrics.endsWith('image-99'))
+})
+
+test('Terminal defaults migrate the former fixed spacing and preserve other customizations', () => {
+  const prefs = normalizeStore({ preferences: { terminalLineHeight: 1.55, terminalFontSize: 16 } }).preferences
+  assert.equal(prefs.terminalLineHeight, 1.2)
+  assert.equal(prefs.terminalFontSize, 16)
+  assert.equal(prefs.terminalCompactDocker, true)
+  const custom = normalizeStore({ preferences: { terminalLineHeight: 1.35, terminalCompactDocker: false } }).preferences
+  assert.equal(custom.terminalLineHeight, 1.35)
+  assert.equal(custom.terminalCompactDocker, false)
+})
+
+test('Wide Docker rows keep IDs with names and wrap only between port mappings across PTY chunks', () => {
+  const ports = ['0.0.0.0:554->554/tcp', '[::]:554->554/tcp', '127.0.0.1:8088-8089->8088-8089/tcp', '53/udp']
+  const format = (values: string[]) => values.map((v, i) => v.padEnd([15, 16, 24, 16, 25, 110, 0][i])).join('')
+  const original = [
+    '$ docker ps',
+    '\x1b[?2004l\r' + format(['CONTAINER ID', 'IMAGE', 'COMMAND', 'CREATED', 'STATUS', 'PORTS', 'NAMES']),
+    format(['0123456789ab', 'media:latest', '"server  --run …"', '6 hours ago', 'Up 3 minutes (healthy)', ports.join(', '), 'gateway']),
+    format(['abcdef000123', 'redis:alpine', '"redis-server"', '6 months ago', 'Up 3 minutes', '', 'cache']),
+    '\x1b[?2004h$ ',
+  ].join('\r\n')
+  function display(chunks: string[], cols = 80, enabled = true) {
+    let output = ''
+    const layout = new DockerTableLayout(text => { output += text })
+    for (const chunk of chunks) layout.push(chunk, cols, enabled)
+    layout.reset()
+    return output
+  }
+  const compact = display([original])
+  for (const cols of [50, 80, 132]) {
+    const text = display([original], cols)
+    const rows = text.split('\r\n')
+    assert.ok(rows.every(line => line.length <= cols && line.trim()))
+    assert.match(rows[1], /^\x1b\[\?2004l\rCONTAINER ID.*NAMES$/)
+    assert.match(rows[2], /^0123456789ab.*gateway$/)
+    assert.ok(rows.some(line => /^abcdef000123.*cache$/.test(line)))
+    for (const value of [...ports, '"server  --run …"', '6 hours ago', 'Up 3 minutes (healthy)', 'media:latest', 'redis:alpine']) {
+      assert.ok(text.includes(value), value)
+    }
+    assert.equal(rows.at(-1), '\x1b[?2004h$ ')
+  }
+  assert.equal(display([...original]), compact)
+  assert.equal(display([original], 250), original)
+  assert.equal(display([original], 80, false), original)
+  const alt = '\x1b[?1049h' + original + '\x1b[?1049l'
+  assert.equal(display([alt]), alt)
+  const log = 'CONTAINER ID   IMAGE   PORTS   NAMES\r\n' + 'x'.padEnd(500) + 'tail\r\n'
+  assert.equal(display([log]), log)
+  let interactive = ''
+  const layout = new DockerTableLayout(text => { interactive += text })
+  layout.push('$ ', 80, true)
+  layout.push('C', 80, true)
+  assert.equal(interactive, '$ C')
 })
 
 test('R13 & R11: code editor syntax tokenization, line diff, and transient transfer error classification', async () => {

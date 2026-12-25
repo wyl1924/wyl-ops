@@ -54,6 +54,7 @@ export function startMacTerminal(onData, onExit, cols, rows) {
   })
 
   return {
+    pid: pty.pid,
     localUser: username,
     localShell: shell,
     write(data) {

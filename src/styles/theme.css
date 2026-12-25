@@ -466,7 +466,8 @@ code,
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 8px 10px 8px 18px;
+  min-height: 36px;
+  padding: 5px 10px 5px 18px;
   border-radius: 8px;
   text-align: left;
   transition: background 0.12s;
@@ -580,16 +581,16 @@ code,
 .terminal-column {
   flex: 1;
   min-width: 0;
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   background: var(--term-bg);
 }
 
 .term-toolbar {
-  height: 48px;
-  min-height: 48px;
+  flex: 0 0 42px;
   border-bottom: 1px solid var(--thin);
-  padding: 0 18px;
+  padding: 0 12px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -600,13 +601,23 @@ code,
 .term-toolbar-group {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: nowrap;
   overflow: hidden;
 }
 
+.term-toolbar-group .tag {
+  flex-shrink: 0;
+}
+
+.term-actions {
+  gap: 2px;
+  flex-shrink: 0;
+}
+
 .term-action-link {
   display: inline-flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 6px;
   color: var(--soft);
@@ -622,7 +633,12 @@ code,
 }
 
 .term-divider {
-  color: var(--line);
+  display: inline-block;
+  width: 1px;
+  height: 14px;
+  margin: 0 4px;
+  background: var(--line);
+  font-size: 0;
   user-select: none;
 }
 
@@ -632,29 +648,102 @@ code,
   padding: 0;
   overflow: hidden;
   position: relative;
-  background: var(--term-bg);
+  background: inherit;
 }
 
 .xterm-host-container .xterm {
   height: 100%;
-  padding: 14px 18px 40px 18px;
+  padding: 10px 12px;
+}
+
+.xterm-host-container .xterm .xterm-viewport {
+  background-color: transparent;
 }
 
 .app-window.is-mobile .xterm-host-container .xterm {
-  padding: 10px 10px 22px 10px;
+  padding: 8px;
+}
+
+.app-window.is-mobile .term-actions .icon-btn {
+  width: 40px;
+  height: 40px;
+}
+
+.app-window.is-mobile .term-toolbar {
+  flex-wrap: nowrap;
+  padding-block: 0;
+  min-height: 42px;
 }
 
 .term-footer-tools {
   height: 36px;
   min-height: 36px;
   border-top: 1px solid var(--thin);
-  margin: 0 16px;
+  padding: 0 12px;
+  background: var(--bg);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   color: var(--muted);
   font-size: 12.5px;
+}
+
+.term-footer-tools > .row-nowrap {
+  gap: 2px;
+  overflow-x: auto;
+  white-space: nowrap;
+  scrollbar-width: none;
+}
+
+.term-footer-tools > .row-nowrap > * {
+  flex-shrink: 0;
+}
+
+@container (max-width: 740px) {
+  .term-toolbar,
+  .term-footer-tools {
+    padding: 0 8px;
+    gap: 6px;
+  }
+
+  .term-actions .term-action-link[title] {
+    width: 32px;
+    height: 32px;
+    justify-content: center;
+    font-size: 0;
+    gap: 0;
+  }
+
+  .term-footer-tools .term-action-link {
+    padding-inline: 5px;
+    gap: 4px;
+  }
+}
+
+@container (max-width: 540px) {
+  .term-toolbar-group {
+    gap: 4px;
+  }
+
+  .term-toolbar-group .tag {
+    padding-inline: 4px;
+  }
+
+  .term-toolbar-group .tag.green,
+  .term-toolbar-group .lucide-lock-keyhole,
+  .term-divider {
+    display: none;
+  }
+}
+
+@container (max-width: 400px) {
+  .term-toolbar {
+    flex-wrap: wrap;
+    flex-basis: auto;
+    padding-block: 4px;
+    row-gap: 0;
+  }
 }
 
 /* Right Compact Monitor Inspector */

@@ -1,5 +1,6 @@
 import { MobileDirectories, type FolderRequest } from './mobileDirectory.ts'
 import type { Metrics } from '../core/monitor.ts'
+import type { ProcessInfo, ServiceInfo, TaskSnapshot } from '../core/tasks.ts'
 import type {
   DiagDnsResult,
   DiagHttpResult,
@@ -245,7 +246,7 @@ class PlatformBridge {
       return {
         platform: 'android',
         osName: 'Android',
-        version: '1.0.0',
+        version: '1.0.1',
         homeDir: '',
         downloadsDir: '系统文件选择器',
         dataDir: 'Android 应用私有目录',
@@ -256,7 +257,7 @@ class PlatformBridge {
       return {
         platform: 'ios',
         osName: 'iOS',
-        version: '1.0.0',
+        version: '1.0.1',
         homeDir: '',
         downloadsDir: '系统“文件”应用',
         dataDir: 'iOS App Sandbox',
@@ -267,7 +268,7 @@ class PlatformBridge {
       return {
         platform: 'harmonyos',
         osName: 'HarmonyOS NEXT',
-        version: '1.0.0',
+        version: '1.0.1',
         homeDir: '',
         downloadsDir: '鸿蒙系统文件选择器',
         dataDir: 'HarmonyOS 应用沙箱',
@@ -277,7 +278,7 @@ class PlatformBridge {
     return {
       platform: 'web',
       osName: 'Web 预览',
-      version: '1.0.0',
+      version: '1.0.1',
       homeDir: '',
       downloadsDir: '',
       dataDir: 'localStorage',
@@ -423,6 +424,18 @@ class PlatformBridge {
 
   localMetrics(session: string) {
     return this.invoke<Metrics>('localMetrics', { session })
+  }
+
+  localTasks(session: string) {
+    return this.invoke<TaskSnapshot>('localTasks', { session })
+  }
+
+  stopLocalProcess(session: string, process: ProcessInfo) {
+    return this.invoke<void>('stopLocalProcess', { session, process })
+  }
+
+  stopLocalService(session: string, service: ServiceInfo) {
+    return this.invoke<void>('stopLocalService', { session, service })
   }
 
   listDevices(protocol: 'serial' | 'bluetooth'): Promise<Array<{ name: string; path: string; kind?: string }>> {

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import {
   Activity,
   Bell,
@@ -88,6 +89,10 @@ import { TunnelsView } from './views/TunnelsView.tsx'
 import { BatchImportExportView, WorkspacesView } from './views/WorkspaceImportView.tsx'
 
 const LOCAL_MAC_ID = 'local-mac'
+
+function sshEndpoint({ protocol, name, host, port, username, groupId }: HostProfile): SessionTab['sshEndpoint'] {
+  return protocol === 'ssh' ? { name, host, port, username, groupId } : undefined
+}
 
 function buildDemoSessionTabs(): SessionTab[] {
   const mkWave = (vals: number[], demoTemp: number | null = null) =>
@@ -485,6 +490,42 @@ export function App() {
     }
   }, [])
 
+  // Both split panes are visible. Only the selected tab owns automatic keyboard focus.
+  useEffect(() => {
+    if (activeTab?.status !== 'connected') return
+    const focused = document.activeElement
+    if (Array.from(document.querySelectorAll('[aria-modal="true"]')).some(dialog => dialog.getClientRects().length)) return
+    if (focused?.matches('input, select, textarea, [contenteditable="true"]') && focused.getClientRects().length) return
+    termApiRef.current.get(activeTabId)?.focus()
+  }, [activeTabId, activeTab?.status, activeTab?.runtimeId, isMobile, splitMode, focusMode, inspectorOpen])
+
+  function selectTab(tabId: string) {
+    setActiveTabId(tabId)
+    // Clicking an already selected tab or host moves focus to the button without changing state.
+    if (activeTabId === tabId && activeTab?.status === 'connected') termApiRef.current.get(tabId)?.focus()
+  }
+
+  const openShell = useCallback(async (tabId: string, runtimeId: string, reconnectAttempt?: number) => {
+    // Commit the output route and remove the connecting banner before measuring.
+    // A shell can emit its first prompt before the IPC response arrives.
+    flushSync(() => updateSessionTab(tabId, { runtimeId }))
+    const api = termApiRef.current.get(tabId)
+    if (!api) {
+      await bridge.close(runtimeId).catch(() => {})
+      return false
+    }
+    try {
+      const { cols, rows } = api.getSize()
+      if (reconnectAttempt) api.write('\r\n[WYL Ops] 正在重新打开终端（第 ' + reconnectAttempt + ' 次，不重放历史命令）\r\n')
+      await bridge.shell(runtimeId, cols, rows)
+      return true
+    } catch (error) {
+      updateSessionTab(tabId, { runtimeId: undefined })
+      await bridge.close(runtimeId).catch(() => {})
+      throw error
+    }
+  }, [updateSessionTab])
+
   function openLocalTerminal(showMonitor = false) {
     if (!canOpenLocal) return
     if (!localTab?.runtimeId) {
@@ -500,9 +541,8 @@ export function App() {
     if (showMonitor) {
       openWorkspaceTab('monitor', LOCAL_MAC_ID)
     } else {
-      setActiveTabId(LOCAL_MAC_ID)
+      selectTab(LOCAL_MAC_ID)
       setActiveNav('terminal')
-      if (activeTabId === LOCAL_MAC_ID) termApiRef.current.get(LOCAL_MAC_ID)?.focus()
     }
   }
 
@@ -640,15 +680,14 @@ export function App() {
       }
 
       const runtimeId = conn.session
-      const dims = termApiRef.current.get(tabId)?.getSize() || { cols: 80, rows: 24 }
-      await bridge.shell(runtimeId, dims.cols, dims.rows)
+      if (!await openShell(tabId, runtimeId, attemptNumber)) return
 
       setTabs(prev =>
         prev.map(t =>
-          t.tabId === tabId
+          t.tabId === tabId && t.runtimeId === runtimeId
             ? {
                 ...t,
-                runtimeId,
+                sshEndpoint: sshEndpoint(profile),
                 status: 'connected',
                 latencyMs: conn.latencyMs ?? null,
                 connectedAt: formatTimestamp(),
@@ -662,7 +701,6 @@ export function App() {
         ),
       )
 
-      writeToTerminalTab(tabId, `\r\n\x1b[32m[WYL Ops] 已重新建立会话连接（第 ${attemptNumber} 次，未重放历史命令）\x1b[0m\r\n`)
       addNotification('green', `会话已重连 · ${profile.name}`, `第 ${attemptNumber} 次重连成功（不会重放历史命令）`)
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
@@ -713,7 +751,7 @@ export function App() {
         addNotification('red', `自动重连失败 · ${profile.name}`, msg)
       }
     }
-  }, [addNotification, scheduleAutoReconnect, writeToTerminalTab])
+  }, [addNotification, scheduleAutoReconnect, openShell])
 
   reconnectExistingTabRef.current = reconnectExistingTab
 
@@ -875,14 +913,14 @@ export function App() {
   // The dashboard and its polling timer must always point at the same session.
   const monitored = activeTab?.kind === 'monitor' ? selectedMonitor : monitorTabs.find(t => t.tabId === activeTabId)
   const sampledTabId = monitored?.status === 'connected' && !monitored.monitorPaused ? monitored.tabId : undefined
+  const monitorIntervalSec = Math.max(3, store.preferences.monitorIntervalSec || 5)
   useEffect(() => {
     if (!sampledTabId || store.preferences.demoMode) return
-    const ms = Math.max(3, store.preferences.monitorIntervalSec || 5) * 1000
     const sample = () => void sampleSessionMetrics(sampledTabId)
     sample()
-    const timer = setInterval(sample, ms)
+    const timer = setInterval(sample, monitorIntervalSec * 1000)
     return () => clearInterval(timer)
-  }, [sampledTabId, monitored?.runtimeId, store.preferences.monitorIntervalSec, store.preferences.demoMode, sampleSessionMetrics])
+  }, [sampledTabId, monitored?.runtimeId, monitorIntervalSec, store.preferences.demoMode, sampleSessionMetrics])
 
   function workspaceTitle(kind: SessionTab['kind']): string {
     const map: Record<SessionTab['kind'], string> = {
@@ -1116,15 +1154,14 @@ export function App() {
         heartbeatMaxMisses: store.preferences.heartbeatMaxMisses,
       })
       const runtimeId = conn.session
-      const dims = termApiRef.current.get(tabId)?.getSize() || { cols: 80, rows: 24 }
-      await bridge.shell(runtimeId, dims.cols, dims.rows)
+      if (!await openShell(tabId, runtimeId)) return
 
       setTabs(prev =>
         prev.map(t =>
-          t.tabId === tabId
+          t.tabId === tabId && t.runtimeId === runtimeId
             ? {
                 ...t,
-                runtimeId,
+                sshEndpoint: sshEndpoint(effectiveProfile),
                 status: 'connected',
                 latencyMs: conn.latencyMs ?? null,
                 connectedAt: formatTimestamp(),
@@ -1164,7 +1201,7 @@ export function App() {
   function handleQuickSwitchOrConnect(profile: HostProfile) {
     const existing = tabs.find(t => t.kind === 'session' && t.profileId === profile.id && t.status === 'connected')
     if (existing) {
-      setActiveTabId(existing.tabId)
+      selectTab(existing.tabId)
       setActiveNav('terminal')
       return
     }
@@ -1230,7 +1267,7 @@ export function App() {
     clearReconnectTimer(tab.tabId)
     activeMacroRecordingsRef.current.delete(tab.tabId)
     setMacroRecordingTabIds(prev => prev.filter(id => id !== tab.tabId))
-    if (tab.kind === 'session' && (tab.status === 'connected' || (tab.protocol === 'local' && tab.runtimeId))) {
+    if (tab.kind === 'session' && (tab.status === 'connected' || tab.runtimeId)) {
       void disconnectTab(tab, true)
     } else {
       manualDisconnectRef.current.delete(tab.tabId)
@@ -1250,14 +1287,13 @@ export function App() {
       addNotification('amber', '未找到已连接终端', '命令已准备好，但当前没有活跃连接会话。请先连接主机。')
       return
     }
-    setActiveTabId(target.tabId)
+    selectTab(target.tabId)
     setActiveNav('terminal')
     if (target.runtimeId) {
       void bridge.write(target.runtimeId, commandText)
     } else if (store.preferences.demoMode) {
       writeToTerminalTab(target.tabId, commandText)
     }
-    setTimeout(() => termApiRef.current.get(target.tabId)?.focus(), 40)
     addNotification('blue', '已填入终端输入区', '请确认命令无误后在终端按回车执行。')
   }
 
@@ -1583,8 +1619,8 @@ export function App() {
                 tabIndex={0}
                 aria-selected={activeTabId === t.tabId}
                 className={`tab-item ${activeTabId === t.tabId ? 'active' : ''}`}
-                onClick={() => setActiveTabId(t.tabId)}
-                onKeyDown={e => e.key === 'Enter' && setActiveTabId(t.tabId)}
+                onClick={() => selectTab(t.tabId)}
+                onKeyDown={e => e.target === e.currentTarget && e.key === 'Enter' && selectTab(t.tabId)}
               >
                 {t.kind === 'session' ? (
                   <Dot tone={t.status === 'connected' ? 'green' : t.status === 'connecting' ? 'amber' : t.status === 'auth_failed' || t.status === 'unreachable' ? 'red' : 'gray'} />
@@ -1689,7 +1725,7 @@ export function App() {
               ['terminal', '终端', SquareTerminal, () => {
                 setActiveNav('terminal')
                 const firstSess = activeTab?.kind === 'monitor' ? selectedMonitor : tabs.find(t => t.kind === 'session')
-                setActiveTabId(firstSess ? firstSess.tabId : 'sessions-home')
+                selectTab(firstSess ? firstSess.tabId : 'sessions-home')
               }],
               ['project', '项目', Layers, () => openWorkspaceTab('project')],
               ['files', '文件', FolderClosed, () => openWorkspaceTab('files', activeTab?.kind === 'session' ? activeTab.tabId : undefined)],
@@ -1804,7 +1840,7 @@ export function App() {
                           {h.protocol === 'rdp' ? <Monitor size={15} className="blue" /> : <Server size={15} />}
                           <div className="host-meta">
                             <div className="host-name">{h.name}</div>
-                            <div className="host-addr">{h.host}</div>
+                            {h.host && h.name !== h.host && <div className="host-addr">{h.host}</div>}
                           </div>
                           <Dot tone={profileDotTone(h.id)} />
                         </button>
@@ -2140,6 +2176,7 @@ export function App() {
               groups={store.groups}
               alertRules={store.alertRules}
               alertEvents={store.alertEvents}
+              intervalSec={monitorIntervalSec}
               demoMode={store.preferences.demoMode}
               onRefresh={tid => void sampleSessionMetrics(tid, true)}
               onTogglePause={tid =>
@@ -2443,8 +2480,8 @@ export function App() {
             type="button"
             className={`mobile-nav-btn ${activeTab?.kind === 'session' ? 'active' : ''}`}
             onClick={() => {
-              const s = tabs.find(t => t.kind === 'session')
-              if (s) setActiveTabId(s.tabId)
+              const s = activeTab?.kind === 'session' ? activeTab : tabs.find(t => t.kind === 'session')
+              if (s) selectTab(s.tabId)
               else setConnectModal({ mode: 'new', initialProtocol: 'ssh' })
             }}
           >

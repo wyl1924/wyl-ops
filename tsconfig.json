@@ -14,5 +14,5 @@
     "verbatimModuleSyntax": true,
     "types": ["node"]
   },
-  "include": ["src", "tests/monitor.test.ts", "tests/core.test.ts", "tests/mobile-directory.test.ts"]
+  "include": ["src", "tests/monitor.test.ts", "tests/linux-tasks.test.ts", "tests/core.test.ts", "tests/mobile-directory.test.ts"]
 }

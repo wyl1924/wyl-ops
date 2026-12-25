@@ -30,6 +30,7 @@ import type {
 } from '../core/types.ts'
 import { Dot, Notice, ProgressBar, SparkChart, Tag } from '../components/UiPrimitives.tsx'
 import { bridge } from '../platform/bridge.ts'
+import { TaskMonitor } from './TaskMonitor.tsx'
 
 interface Props {
   sessionTabs: SessionTab[]
@@ -40,6 +41,7 @@ interface Props {
   selectedSession?: SessionTab
   onSelectSession: (tabId: string) => void
   onOpenLocalMonitor?: () => void
+  intervalSec: number
   demoMode: boolean
   onRefresh: (tabId: string) => void
   onTogglePause: (tabId: string) => void
@@ -110,6 +112,7 @@ export function MonitorView({
   selectedSession: tab,
   onSelectSession,
   onOpenLocalMonitor,
+  intervalSec,
   demoMode,
   onRefresh,
   onTogglePause,
@@ -118,7 +121,8 @@ export function MonitorView({
   onClearAlertEvents,
 }: Props) {
   const isLocal = tab?.protocol === 'local'
-  const [subTab, setSubTab] = useState<'overview' | 'sysinfo' | 'cpu' | 'mem' | 'disk' | 'net' | 'alerts'>('overview')
+  const [subTab, setSubTab] = useState<'overview' | 'tasks' | 'sysinfo' | 'cpu' | 'mem' | 'disk' | 'net' | 'alerts'>('overview')
+  const [taskRefresh, setTaskRefresh] = useState(0)
   const [detailSnap, setDetailSnap] = useState<DetailedMonitorSnapshot | null>(null)
   const [detailBusy, setDetailBusy] = useState(false)
   const [detailErr, setDetailErr] = useState('')
@@ -130,7 +134,8 @@ export function MonitorView({
   const [newRuleDuration, setNewRuleDuration] = useState('30')
   const [newRuleScopeAll, setNewRuleScopeAll] = useState(!isLocal)
 
-  const profile = profiles.find(p => p.id === tab?.profileId)
+  const savedProfile = profiles.find(p => p.id === tab?.profileId)
+  const profile = tab?.sshEndpoint ?? savedProfile
   const group = groups.find(g => g.id === profile?.groupId)
   const localActive = sessionTabs.some(t => t.protocol === 'local' && (t.status === 'connected' || t.status === 'connecting'))
   const openLocalButton = onOpenLocalMonitor && !demoMode && !localActive && (
@@ -196,7 +201,7 @@ export function MonitorView({
         <div className="page-head">
           <div>
             <h1 className="page-title">设备监控 · 实时看板</h1>
-            <div className="page-hint">查看 CPU、设备温度、内存、磁盘空间和网络速率。</div>
+            <div className="page-hint">查看 CPU、设备温度、内存、磁盘空间、网络速率和正在运行的进程与服务。</div>
           </div>
           {openLocalButton}
         </div>
@@ -212,11 +217,15 @@ export function MonitorView({
   const memPct = m?.memoryTotal && m.memoryUsed !== null ? Math.round((m.memoryUsed / m.memoryTotal) * 100) : null
   const diskPct = m?.diskTotal && m.diskUsed !== null ? Math.round((m.diskUsed / m.diskTotal) * 100) : null
   const diskAvail = m?.diskTotal && m.diskUsed !== null ? Math.max(0, m.diskTotal - m.diskUsed) : null
-  const osDisplay = m?.os || (isLocal ? 'macOS' : demoMode ? profile?.demoOs : '') || '未知'
+  const osDisplay = m?.os || (isLocal ? 'macOS' : demoMode ? savedProfile?.demoOs : '') || '未知'
   const connected = tab.status === 'connected'
   const live = connected && !tab.monitorPaused
   const deviceName = isLocal ? '这台 Mac' : profile?.name || tab.title
   const address = isLocal ? m?.hostname : profile?.host
+  const endpoint = tab.sshEndpoint
+  const stopAddress = endpoint
+    ? `${endpoint.username}@${endpoint.host.includes(':') ? '[' + endpoint.host + ']' : endpoint.host}:${endpoint.port}`
+    : address
 
   return (
     <div className="work-scroll">
@@ -235,12 +244,11 @@ export function MonitorView({
             {osDisplay} · 最后采样 {tab.lastSampleAt || '尚未采集'}
           </div>
         </div>
-        <div className="row">
+        <div className="row monitor-actions">
           {openLocalButton}
           <select
             aria-label="监控设备"
             className="select-control"
-            style={{ width: 'auto', minHeight: 34 }}
             value={tab.tabId}
             onChange={e => onSelectSession(e.target.value)}
           >
@@ -252,14 +260,18 @@ export function MonitorView({
             {tab.monitorPaused ? <Play size={14} /> : <Pause size={14} />}
             {tab.monitorPaused ? '继续采集' : '暂停'}
           </button>
-          <button type="button" className="btn btn-primary" disabled={!connected} onClick={() => onRefresh(tab.tabId)}>
+          <button type="button" className="btn btn-primary" disabled={!connected} onClick={() => {
+            onRefresh(tab.tabId)
+            if (subTab === 'tasks') setTaskRefresh(n => n + 1)
+          }}>
             <RefreshCw size={14} /> 手动刷新
           </button>
         </div>
       </div>
 
-      <div className="subtabs">
+      <div className="subtabs monitor-tabs">
         <button type="button" className={`subtab-btn ${subTab === 'overview' ? 'active' : ''}`} onClick={() => setSubTab('overview')}>实时概览</button>
+        <button type="button" className={`subtab-btn ${subTab === 'tasks' ? 'active' : ''}`} onClick={() => setSubTab('tasks')}>进程与服务</button>
         <button type="button" className={`subtab-btn ${subTab === 'sysinfo' ? 'active' : ''}`} onClick={() => setSubTab('sysinfo')}>系统信息</button>
         <button type="button" className={`subtab-btn ${subTab === 'cpu' ? 'active' : ''}`} onClick={() => setSubTab('cpu')}>CPU 与负载</button>
         <button type="button" className={`subtab-btn ${subTab === 'mem' ? 'active' : ''}`} onClick={() => setSubTab('mem')}>内存分析</button>
@@ -281,6 +293,19 @@ export function MonitorView({
       )}
       {tab.monitorError && (
         <Notice tone="amber">采集提示：{tab.monitorError}（保留上次有效时间：{tab.lastSampleAt || '无'}）</Notice>
+      )}
+
+      {subTab === 'tasks' && connected && (demoMode || tab.runtimeId) && (
+        <TaskMonitor
+          key={demoMode ? 'demo' : tab.runtimeId}
+          session={tab.runtimeId}
+          local={isLocal}
+          device={[deviceName, stopAddress].filter(Boolean).join(' · ')}
+          demoMode={demoMode}
+          intervalSec={intervalSec}
+          paused={!!tab.monitorPaused}
+          refreshRequest={taskRefresh}
+        />
       )}
 
       {subTab === 'overview' && (

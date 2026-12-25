@@ -1,6 +1,8 @@
 // Run with Electron after npm run build. Use a disposable account home and store.
 import { app } from 'electron'
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import { join } from 'node:path'
@@ -29,6 +31,8 @@ async function verifyLocalTerminal() {
     await import(entry.href)
     win = await created
     const wc = win.webContents
+    // Keep resize and sampling events running when the test window is occluded.
+    wc.setBackgroundThrottling(false)
     const js = code => wc.executeJavaScript(code)
     async function waitFor(expr) {
       for (let i = 0; i < 120; i++) {
@@ -86,17 +90,51 @@ async function verifyLocalTerminal() {
     await waitFor(stamp + ' !== ' + JSON.stringify(start))
     assert.match(await js("document.querySelector('.work-scroll [aria-label=设备温度]').innerText"), /°C|不可用/)
     await capture('monitor')
+    const openTasks = () => js("[...document.querySelectorAll('.monitor-tabs button')].find(b => b.innerText === '进程与服务').click()")
+    await openTasks()
+    await waitFor("document.querySelectorAll('.task-process').length > 1")
+    await click('.task-switch button:last-child')
+    await waitFor("document.querySelector('.task-service') !== null")
+    await click('.task-switch button:first-child')
+    await click('.task-table th:nth-child(6) button')
+    await waitFor("document.querySelector('.task-table [aria-sort=descending]')?.innerText.includes('常驻内存')")
+    const updates = "document.querySelector('.task-meta').innerText"
+    await waitFor(updates + ' !== ' + JSON.stringify(await js(updates)))
     await js("[...document.querySelectorAll('.work-scroll button')].find(b => b.innerText.trim() === '暂停').click()")
     await waitFor("document.querySelector('.work-scroll').innerText.includes('已暂停')")
     const paused = await js(stamp)
+    const pausedTasks = await js(updates)
     await delay(3500)
     assert.equal(await js(stamp), paused)
-    await js("[...document.querySelectorAll('.work-scroll button')].find(b => b.innerText.trim() === '手动刷新').click()")
-    await waitFor(stamp + ' !== ' + JSON.stringify(paused))
+    assert.equal(await js(updates), pausedTasks)
+    // Only ever confirm a stop for this test's own disposable child.
+    const child = spawn('/bin/sleep', ['60'])
+    await once(child, 'spawn')
+    try {
+      await js("[...document.querySelectorAll('.work-scroll button')].find(b => b.innerText.trim() === '手动刷新').click()")
+      await waitFor(stamp + ' !== ' + JSON.stringify(paused))
+      await waitFor(updates + ' !== ' + JSON.stringify(pausedTasks))
+      await js("document.querySelector('.task-search input').focus()")
+      wc.insertText(String(child.pid))
+      const stop = `[aria-label="结束进程 sleep ${child.pid}"]`
+      await click(stop)
+      await waitFor(`document.querySelector('.task-dialog')?.innerText.includes("PID ${child.pid}")`)
+      await click('.task-dialog .modal-footer button:first-child')
+      await waitFor("!document.querySelector('.task-dialog')")
+      assert.equal(child.signalCode, null)
+      await click(stop)
+      await click('.task-dialog .btn-danger')
+      await waitFor("document.querySelector('.task-panel .notice.green')?.innerText.includes('SIGTERM')")
+      await waitFor(`!document.querySelector('${stop}')`)
+      assert.equal(child.signalCode, 'SIGTERM')
+    } finally {
+      if (child.exitCode === null && !child.signalCode) child.kill()
+    }
     await click('.sidebar-explorer .host-row')
     await enter('exit')
     await waitFor("document.querySelector('.term-toolbar').innerText.includes('重新打开')")
     assert.equal(await js("(async () => (await WylDesktop.invoke('localMetrics', {session: window.ptyId})).ok)()"), false)
+    assert.equal(await js("(async () => (await WylDesktop.invoke('localTasks', {session: window.ptyId})).ok)()"), false)
     await js("window.output = ''")
     await click('.term-toolbar .btn-primary')
     await waitFor("window.output.includes('WYL_TEST> ')")
@@ -119,9 +157,14 @@ async function verifyLocalTerminal() {
     assert.equal(await js("document.querySelector('.sidebar-explorer').innerText.includes('本机终端')"), false)
     await click('.rail-btn[aria-label=监控]')
     await waitFor("document.querySelector('.work-scroll [aria-label=设备温度]')?.innerText.includes('52.5 °C')")
+    await openTasks()
+    await waitFor("document.querySelector('.task-process .btn-danger')?.disabled")
+    await click('.task-switch button:last-child')
+    await waitFor("document.querySelector('.task-service .btn-danger')?.disabled")
+    await capture('demo-services')
     await js("const select = document.querySelector('[aria-label=监控设备]'); select.value = 'demo-tab-api01'; select.dispatchEvent(new Event('change', { bubbles: true }))")
     await waitFor("document.querySelector('.work-scroll [aria-label=设备温度]')?.innerText.includes('不可用')")
-    console.log('PASS local Mac UI: PTY, input, SSH isolation, history, sampling, pause, refresh, exit, reopen and close')
+    console.log('PASS local Mac UI: PTY, SSH isolation, sampling, task lists, cancel/confirm SIGTERM, pause, refresh, reopen and demo isolation')
     status = 0
   } catch (err) {
     console.error(err)

@@ -4,7 +4,7 @@
 
 **User guides in Chinese**　[Connections, terminals and settings](guides/sessions.md) · [Files, monitoring and remote desktops](guides/files-monitor.md) · [Deployment, networking and troubleshooting](guides/operations.md)
 
-WYL Ops v1.0.0 runs on macOS, Windows, Android, iOS and HarmonyOS NEXT. All five clients can read temperature sensors on a Linux host over SSH. On a Mac, you can also open a [local terminal](#local-terminal-and-monitoring-on-mac) and watch the Mac’s own metrics.
+WYL Ops v1.0.1 runs on macOS, Windows, Android, iOS and HarmonyOS NEXT. All five clients can read temperature sensors on a Linux host over SSH. On a Mac, you can also open a [local terminal](#local-terminal-and-monitoring-on-mac) and watch the Mac’s own metrics.
 
 I use WYL Ops on my Mac to manage Linux and Windows servers. In the sidebar, I group them by environment. If all I remember about a machine is the last few digits of its IP address, I can type those into the search box.
 
@@ -14,21 +14,23 @@ When a log entry sends me looking for a config file, I click **SFTP** above the 
 
 ## Download
 
-Choose the v1.0.0 package for your device. The client has a Simplified Chinese interface and runs without Node.js installed. The iOS and HarmonyOS development packages require signing for physical devices.
+Version 1.0.1 improves terminal focus and wide `docker ps` tables. The monitoring page now includes [processes and services](guides/files-monitor.md#进程与服务).
+
+Choose the v1.0.1 package for your device. The client has a Simplified Chinese interface and runs without Node.js installed. The iOS and HarmonyOS development packages require signing for physical devices.
 
 | Device | Installer | Installation |
 | --- | --- | --- |
-| Windows 10 or 11, Intel or AMD x64 | [Windows EXE](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-windows-x64.exe) | Run the installer and choose an installation folder. SSH requires Windows OpenSSH Client. |
-| Apple silicon Mac, macOS 13 or later | [Apple silicon DMG](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-mac-arm64.dmg) | Open the disk image and drag WYL Ops into Applications. |
-| Intel Mac, macOS 13 or later | [Intel DMG](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-mac-x64.dmg) | Open the disk image and drag WYL Ops into Applications. |
-| Android 8.0 or later | [Android APK](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-android.apk) | Open the APK (`versionCode 5`) on your phone. Update Android System WebView if prompted. |
-| iOS 16 or later | [Unsigned IPA](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-ios-unsigned.ipa) · [Xcode archive](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-ios.xcarchive.zip) | Configure signing and provisioning before installing on an iPhone. Developers can export the archive in Xcode. |
-| iOS Simulator | [ARM64 simulator app](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-ios-simulator-arm64.zip) | On an Apple silicon Mac, unzip the app and drag it onto a running simulator. |
-| HarmonyOS NEXT (API 12) | [Unsigned release HAP](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-harmonyos-release-unsigned.hap) · [Unsigned simulator debug HAP](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-harmonyos-simulator-debug-unsigned.hap) | Configure signing in DevEco Studio before installing on a physical device. Use the debug package for the simulator. |
+| Windows 10 or 11, Intel or AMD x64 | [Windows EXE](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.1/WYL-Ops-1.0.1-windows-x64.exe) | Run the installer and choose an installation folder. SSH requires Windows OpenSSH Client. |
+| Apple silicon Mac, macOS 13 or later | [Apple silicon DMG](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.1/WYL-Ops-1.0.1-mac-arm64.dmg) | Open the disk image and drag WYL Ops into Applications. |
+| Intel Mac, macOS 13 or later | [Intel DMG](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.1/WYL-Ops-1.0.1-mac-x64.dmg) | Open the disk image and drag WYL Ops into Applications. |
+| Android 8.0 or later | [Android APK](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.1/WYL-Ops-1.0.1-android.apk) | Open the APK (`versionCode 6`) on your phone. Update Android System WebView if prompted. |
+| iOS 16 or later | [Unsigned IPA](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.1/WYL-Ops-1.0.1-ios-unsigned.ipa) · [Xcode archive](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.1/WYL-Ops-1.0.1-ios.xcarchive.zip) | Configure signing and provisioning before installing on an iPhone. Developers can export the archive in Xcode. |
+| iOS Simulator | [ARM64 simulator app](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.1/WYL-Ops-1.0.1-ios-simulator-arm64.zip) | On an Apple silicon Mac, unzip the app and drag it onto a running simulator. |
+| HarmonyOS NEXT (API 12) | [Unsigned release HAP](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.1/WYL-Ops-1.0.1-harmonyos-release-unsigned.hap) · [Unsigned simulator debug HAP](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.1/WYL-Ops-1.0.1-harmonyos-simulator-debug-unsigned.hap) | Configure signing in DevEco Studio before installing on a physical device. Use the debug package for the simulator. |
 
 To check which Mac you have, open the Apple menu and choose **About This Mac**. Look for the chip or processor name.
 
-[v1.0.0 release notes](https://github.com/wyl1924/wyl-ops/releases/tag/v1.0.0) · [SHA-256 checksums for all files](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/SHA256SUMS.txt) · [Source ZIP](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-source.zip)
+[v1.0.1 release notes](https://github.com/wyl1924/wyl-ops/releases/tag/v1.0.1) · [SHA-256 checksums for all files](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.1/SHA256SUMS.txt) · [Source ZIP](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.1/WYL-Ops-1.0.1-source.zip)
 
 The Windows installer is unsigned. Windows may warn that it cannot verify the publisher.
 
@@ -82,6 +84,7 @@ This list covers the full product. See [platform support](#platform-support) for
 | Remote editing | Preview files, choose a text encoding, highlight syntax and compare changes line by line. The editor checks for remote changes before saving. |
 | [Device temperature](#device-temperature) | Track the current temperature in °C, its sensor source and recent readings on a local Mac or a Linux host reached over SSH from any client. |
 | Monitoring and alerts | Track CPU, load, memory, filesystem usage, disk I/O and traffic by interface. Set alert thresholds, durations and recovery conditions. |
+| [Processes and services](guides/files-monitor.md#进程与服务) | Sort by CPU or memory, list running services, and confirm the device and target before ending a process or stopping a service. |
 | Service diagnostics | Inspect systemd unit status, exit details, logs, processes, listening ports and free disk space. |
 | Network diagnostics | Run ping, TCP port tests, DNS queries and traceroute. Inspect HTTP timings and TLS certificates. Run MTR and packet captures on a connected Linux host and download PCAP files. |
 | SSH tunnels | Set up local and remote forwarding, a SOCKS5 proxy or a ProxyJump chain. Open web pages through a local tunnel. |
@@ -110,6 +113,12 @@ Use the Chinese input button to type with your local input method and send text 
 The root filesystem in this screenshot is **90%** full with **5.99 GiB** free. The timestamp in the lower right shows when the client last collected a sample.
 
 ![CPU, memory, network throughput and root filesystem usage](screenshots/monitor.png)
+
+### Processes and services
+
+Open **监控 → 进程与服务** (Monitor → Processes and services) for a live view similar to `top`. Search by process name, PID or user. **运行中的服务** lists running systemd system services on Linux or launchd jobs for the current Mac user.
+
+Choose **结束进程** (End process) or **停止服务** (Stop service), then check the device and target before confirming. WYL Ops uses the current account’s permissions without elevation. On macOS, it sends SIGTERM to the current instance, which launchd may start again.
 
 ### Device temperature
 
@@ -295,7 +304,7 @@ The iOS and HarmonyOS builds are for development. Sign the IPA or HAP before ins
 
 - **Android** requires JDK 17 and Android SDK 35. On Windows, replace `./android/gradlew` with `android\gradlew.bat`.
 - **iOS** requires Xcode on a Mac for local simulator builds. You can also run [Package iOS](.github/workflows/package-ios.yml) manually in GitHub Actions to produce a simulator app for Apple silicon, an unsigned IPA and an Xcode archive. To test on an iPhone, open `ios/WylOps.xcodeproj` in Xcode and configure signing.
-- **HarmonyOS NEXT** was built with Command Line Tools 6.1.1.280 for macOS and JDK 17. Set `HARMONY_CLI` to the extracted `command-line-tools` directory. On the first build, the [native dependency script](harmonyos/scripts/build-native-deps.sh) downloads and verifies OpenSSL and libssh2, then compiles both libraries for ARM64 and x86_64. The release and debug HAP files include both architectures. The default output directory is `release/mobile-1.0.0/`.
+- **HarmonyOS NEXT** was built with Command Line Tools 6.1.1.280 for macOS and JDK 17. Set `HARMONY_CLI` to the extracted `command-line-tools` directory. On the first build, the [native dependency script](harmonyos/scripts/build-native-deps.sh) downloads and verifies OpenSSL and libssh2, then compiles both libraries for ARM64 and x86_64. The release and debug HAP files include both architectures. The default output directory is `release/mobile-1.0.1/`.
 
 On macOS, the [Xcode helper](scripts/install-xcode-to-wyl.sh) reuses an existing Xcode installation or calls `xcodes` before building the simulator app. The [DevEco Studio helper](scripts/install-deveco-from-archive.sh) accepts a local DMG or ZIP file and starts the HarmonyOS build. Set `WYL_INSTALL_ROOT` to choose where new tools are installed.
 
@@ -305,7 +314,9 @@ This screenshot shows the first launch of an earlier build on an iPhone simulato
 
 <img src="screenshots/ios-simulator.png" width="330" alt="WYL Ops on an iPhone simulator with options to add a host or try the offline demo">
 
-## What we tested for v1.0.0
+## Test coverage
+
+Terminal regression checks cover the first prompt and keystroke, reconnection, split panes and narrow windows. Process controls include checks for confirming and cancelling a stop request. The following results are from v1.0.0.
 
 - On an M4 Mac, we checked local shell input and output, window interaction, sampling, pause, refresh, exit and reopening. We read real CPU temperatures. The Intel build ran under Rosetta on that Mac. Sensor behavior on Intel hardware still needs verification.
 - A loopback SSH test with simulated Linux sensor files covered CPU priority, fallback sensors and missing readings. On real hosts, sensor access depends on drivers and permissions.

@@ -304,6 +304,8 @@ const TOKEN_REGEX = new RegExp(
     '(?<prompt>\\[[A-Za-z0-9._-]+@[A-Za-z0-9._-]+[^\\]]*\\][#$])',
     // 9. Process[PID] (e.g. nohup[12001], sshd[902])
     '(?<proc>\\b[a-zA-Z][a-zA-Z0-9._-]{1,24}\\[\\d+\\])',
+    // Match bracketed IPv6 endpoints before the thread/logger bracket rule.
+    '(?<ip>(?:\\b(?:\\d{1,3}\\.){3}\\d{1,3}(?::\\d{1,5})?|\\[[a-fA-F0-9:]*:[a-fA-F0-9:]+\\]:\\d{1,5})\\b)',
     // 10. Thread / logger brackets like [quartzScheduler_Worker-5]
     '(?<bracket>\\[[A-Za-z0-9._:/-]{2,64}\\])',
     // 11. MyBatis typed parameter values (e.g. Demo_Threshold(String), 123(Integer))
@@ -312,12 +314,10 @@ const TOKEN_REGEX = new RegExp(
     '(?<ident>`[A-Za-z0-9_.$ -]{1,48}`)',
     // 13. SQL keywords
     '(?<sql>\\b(?:SELECT|FROM|WHERE|AND|OR|INSERT|INTO|UPDATE|DELETE|SET|VALUES|LEFT JOIN|RIGHT JOIN|INNER JOIN|JOIN|ORDER BY|GROUP BY|LIMIT|OFFSET|HAVING|AS|IS NULL|IS NOT NULL|DISTINCT|IN|LIKE|BETWEEN)\\b)',
-    // 14. IPv4 (+ optional :port)
-    '(?<ip>\\b(?:\\d{1,3}\\.){3}\\d{1,3}(?::\\d{1,5})?\\b)',
-    // 15. Java/dotted class.method path (e.g. org.example.dao.ConfigDao.selectOne)
+    // 14. Java/dotted class.method path (e.g. org.example.dao.ConfigDao.selectOne)
     '(?<cls>\\b(?:[a-zA-Z_][\\w]*\\.){2,}[A-Za-z_][\\w]*)',
-    // 16. Standalone numbers / ratios / counts (e.g. Total: 1, 95%, 200ms)
-    '(?<num>(?<=[:=\\s])\\d+(?:\\.\\d+)?(?:%|ms|s|KiB|MiB|GiB|MB|GB)?\\b)',
+    // 15. Standalone numbers / ratios / counts (e.g. Total: 1, 95%, 200ms)
+    '(?<num>\\b\\d+(?:\\.\\d+)?(?:%|ms|s|KiB|MiB|GiB|MB|GB)?\\b)',
   ].join('|'),
   'g',
 )
@@ -344,7 +344,11 @@ function colorizePlainSegment(segment: string): string {
     if (groups.sql) return `\x1b[34m${match}${RST}`
     if (groups.ip) return `\x1b[94m${match}${RST}`
     if (groups.cls) return `\x1b[33m${match}${RST}`
-    if (groups.num) return `\x1b[93m${match}${RST}`
+    if (groups.num) {
+      // Check the prefix without regex lookbehind, unsupported in early iOS 16 WebViews.
+      const offset = args[args.length - 3] as number
+      if (offset && /[:=\s]/.test(segment[offset - 1])) return `\x1b[93m${match}${RST}`
+    }
     return match
   })
 }
@@ -414,7 +418,8 @@ export class TerminalHighlighter {
       const tail = input.slice(lastEsc)
       ANSI_SEQ.lastIndex = 0
       const m = ANSI_SEQ.exec(tail)
-      if (!m || m.index !== 0 || m[0].length !== tail.length) {
+      // Text following a complete escape (often the final prompt) must render immediately.
+      if (!m || m.index !== 0) {
         this.escCarry = tail
         input = input.slice(0, lastEsc)
       }

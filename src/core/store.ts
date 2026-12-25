@@ -97,11 +97,12 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   theme: 'dark',
   highContrast: true,
   terminalFontSize: 14,
-  terminalLineHeight: 1.55,
+  terminalLineHeight: 1.2,
   terminalCursorStyle: 'block',
   terminalCursorBlink: true,
   terminalScrollback: 5000,
   terminalSemanticHighlight: true,
+  terminalCompactDocker: true,
   terminalColorScheme: 'default',
   batchFlushEnabled: true,
   monitorIntervalSec: 5,
@@ -540,6 +541,10 @@ export function normalizeStore(raw: unknown): PersistedStore {
     preferences: {
       ...DEFAULT_PREFERENCES,
       ...(data.preferences || {}),
+      // Older clients persisted the previous fixed line height in every store.
+      terminalLineHeight: data.preferences?.terminalLineHeight === 1.55
+        ? DEFAULT_PREFERENCES.terminalLineHeight
+        : data.preferences?.terminalLineHeight ?? DEFAULT_PREFERENCES.terminalLineHeight,
       shortcuts: { ...DEFAULT_SHORTCUTS, ...(data.preferences?.shortcuts || {}) },
       demoMode: false,
     },

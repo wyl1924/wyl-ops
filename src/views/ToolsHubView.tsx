@@ -242,7 +242,7 @@ export function GlobalSearchModal({
   const allToolEntries: Array<{ key: ToolNavTarget; name: string; desc: string }> = [
     { key: 'project', name: '项目部署与环境部署', desc: 'F12–F15 项目、环境部署（OpenJDK/Nginx/Redis/MySQL/TongRDS/人大金仓/达梦/虚谷）、滚动升级与回滚' },
     { key: 'files', name: 'SFTP / SCP 文件管理', desc: 'F02 / R08–R14 双窗格、断点续传队列、编辑与预览' },
-    { key: 'monitor', name: '设备监控看板', desc: 'F05 / R18–R20 实时指标、磁盘 I/O、网卡细分与告警' },
+    { key: 'monitor', name: '设备监控看板', desc: '实时指标、进程与服务、磁盘 I/O、网卡细分与告警' },
     { key: 'diagnostics', name: '网络诊断', desc: 'F11 Ping、TCP、DNS、Traceroute、MTR、HTTP、TLS' },
     { key: 'capture', name: '远端抓包', desc: 'F08 tcpdump 受限采集与 PCAP 下载' },
     { key: 'tunnels', name: 'SSH 隧道与跳板机', desc: 'F09 / R16 / R17 端口转发、隔离浏览器与 ProxyJump' },

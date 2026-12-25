@@ -23,6 +23,7 @@ import {
 } from './diagnostics.mjs'
 import { readLocalDocument, saveLocalDocument } from './files.mjs'
 import { sampleMacMetrics } from './mac-monitor.mjs'
+import { sampleMacTasks, stopMacTask } from './mac-tasks.mjs'
 import { startMacTerminal } from './mac-terminal.mjs'
 import { createLocalRdpProxyServer, probeRdpCertificate } from './rdp-proxy.mjs'
 import { connectSerial, listLocalSerialDevices } from './serial.mjs'
@@ -494,6 +495,25 @@ async function handleInvoke(method, params = {}) {
       // Share a measurement if a manual refresh coincides with a polling tick.
       entry.sampling ??= sampleMacMetrics().finally(() => { entry.sampling = null })
       return entry.sampling
+    }
+
+    case 'localTasks':
+    case 'stopLocalProcess':
+    case 'stopLocalService': {
+      const entry = sessions.get(params.session)
+      if (entry?.kind !== 'local') throw new Error('本机终端未打开')
+      const getAppPids = () => {
+        // A session may close while ps is running. Check again before signalling.
+        if (sessions.get(params.session) !== entry) throw new Error('本机终端已关闭')
+        const pids = new Set(app.getAppMetrics().map(m => m.pid))
+        for (const session of sessions.values()) {
+          if (session.kind === 'local') pids.add(session.shell.pid)
+        }
+        return pids
+      }
+      if (method === 'localTasks') return sampleMacTasks(getAppPids)
+      if (method === 'stopLocalService') return stopMacTask('service', params.service, getAppPids)
+      return stopMacTask('process', params.process, getAppPids)
     }
 
     case 'connect': {

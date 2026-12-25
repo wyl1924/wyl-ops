@@ -15,6 +15,7 @@ import {
   Globe,
   HardDrive,
   History,
+  Keyboard,
   Layers,
   LockKeyhole,
   Maximize,
@@ -41,6 +42,7 @@ import {
   Waypoints,
 } from 'lucide-react'
 import { OutputBatcher } from '../core/batcher.ts'
+import { DockerTableLayout } from '../core/dockerTable.ts'
 import { notes as COMMAND_NOTES } from '../core/notes.ts'
 import { envLabel, envTone, formatBytes, formatRate, formatUptime } from '../core/store.ts'
 import { getXtermTheme, TERMINAL_COLOR_SCHEMES, TerminalHighlighter } from '../core/termHighlight.ts'
@@ -52,6 +54,12 @@ export interface TerminalController {
   writeToTerminal: (tabId: string, data: string) => void
   insertText: (tabId: string, text: string) => void
   focusTerminal: (tabId: string) => void
+}
+
+// A breakpoint change can leave the old sidebar mounted for one frame. Fitting
+// those few pixels would shrink xterm to two columns and truncate the prompt.
+function canFitTerminal(el: HTMLDivElement | null) {
+  return !!el && el.clientWidth >= 120 && el.clientHeight >= 40
 }
 
 interface Props {
@@ -155,6 +163,8 @@ export function TerminalView(props: Props) {
   const fitRef = useRef<FitAddon | null>(null)
   const batcherRef = useRef<OutputBatcher | null>(null)
   const highlighterRef = useRef<TerminalHighlighter | null>(null)
+  const compactDocker = useRef(false)
+  compactDocker.current = preferences.terminalCompactDocker && (isLocal || tab.protocol === 'ssh')
   const [ctrlMod, setCtrlMod] = useState(false)
   const [altMod, setAltMod] = useState(false)
   const [completionOpen, setCompletionOpen] = useState(false)
@@ -190,10 +200,13 @@ export function TerminalView(props: Props) {
     const fit = new FitAddon()
     term.loadAddon(fit)
     term.open(el)
-    fit.fit()
+    if (canFitTerminal(el)) fit.fit()
 
     const highlighter = new TerminalHighlighter(preferences.terminalSemanticHighlight !== false)
-    const batcher = new OutputBatcher(chunk => term.write(highlighter.process(chunk)), preferences.batchFlushEnabled ? 16 : 0)
+    const layout = new DockerTableLayout(text => term.write(highlighter.process(text)))
+    const batcher = new OutputBatcher(chunk => {
+      layout.push(chunk, term.cols, compactDocker.current && term.buffer.active.type === 'normal')
+    }, preferences.batchFlushEnabled ? 16 : 0)
     termRef.current = term
     fitRef.current = fit
     batcherRef.current = batcher
@@ -213,7 +226,7 @@ export function TerminalView(props: Props) {
     })
 
     const ro = new ResizeObserver(() => {
-      if (!el.offsetWidth || !el.offsetHeight) return
+      if (!canFitTerminal(el)) return
       try {
         fit.fit()
         resizeRef.current(tab.tabId, term.cols, term.rows)
@@ -227,7 +240,7 @@ export function TerminalView(props: Props) {
       write: data => batcher.push(data),
       focus: () => term.focus(),
       getSize: () => {
-        try { fit.fit() } catch { /* ignore */ }
+        if (canFitTerminal(el)) fit.fit()
         return { cols: term.cols || 80, rows: term.rows || 24 }
       },
     })
@@ -237,6 +250,7 @@ export function TerminalView(props: Props) {
       ro.disconnect()
       dataDisposable.dispose()
       batcher.dispose()
+      layout.reset()
       term.dispose()
       termRef.current = null
       fitRef.current = null
@@ -259,17 +273,14 @@ export function TerminalView(props: Props) {
     term.options.lineHeight = preferences.terminalLineHeight
     term.options.cursorBlink = preferences.terminalCursorBlink
     term.options.cursorStyle = preferences.terminalCursorStyle
-    try {
-      fitRef.current?.fit()
-    } catch {
-      // ignore
-    }
+    if (canFitTerminal(mountRef.current)) fitRef.current?.fit()
   }, [resolvedTheme, preferences.terminalColorScheme, preferences.terminalFontSize, preferences.terminalLineHeight, preferences.terminalCursorBlink, preferences.terminalCursorStyle, isMobile])
 
   // Refit whenever tab becomes visible, connects, or layout panels toggle
   useEffect(() => {
     if (!visible) return
     const timer = setTimeout(() => {
+      if (!canFitTerminal(mountRef.current)) return
       try {
         fitRef.current?.fit()
         if (termRef.current) {
@@ -281,11 +292,6 @@ export function TerminalView(props: Props) {
     }, 40)
     return () => clearTimeout(timer)
   }, [visible, inspectorOpen, focusMode, isNarrow, isSplitPane, tab.tabId, tab.status, tab.runtimeId])
-
-  // A second visible pane must never take input intended for the active terminal.
-  useEffect(() => {
-    if (isLocal && visible && !isSplitPane && tab.status === 'connected') termRef.current?.focus()
-  }, [isLocal, visible, isSplitPane, tab.status, tab.runtimeId])
 
   const isProd = group?.envKind === 'prod'
   const effectiveProto = tab.protocol || profile?.protocol || 'ssh'
@@ -385,10 +391,10 @@ export function TerminalView(props: Props) {
       style={{ display: visible ? 'flex' : 'none' }}
       data-session-tab={tab.tabId}
     >
-      <div className="terminal-column">
+      <div className="terminal-column" style={{ backgroundColor: getXtermTheme(preferences.terminalColorScheme, resolvedTheme).background }}>
         {/* Top slim session bar */}
-        <div className="term-toolbar" style={isSplitPane ? { padding: '0 10px', gap: 6 } : undefined}>
-          <div className="term-toolbar-group" style={{ minWidth: 0, overflow: 'hidden', gap: isSplitPane ? 6 : undefined }}>
+        <div className="term-toolbar">
+          <div className="term-toolbar-group">
             {group && !isSplitPane && <Tag tone={envTone(group.envKind)}>{envLabel(group.envKind)}</Tag>}
             {isLocal ? (
               <Tag tone="blue">本机</Tag>
@@ -419,18 +425,32 @@ export function TerminalView(props: Props) {
             {!isSplitPane && tab.status === 'unreachable' && <Tag tone="red">{isLocal ? '启动失败' : '连接失败'}</Tag>}
           </div>
 
-          <div className="term-toolbar-group" style={{ flexShrink: 0, gap: isSplitPane ? 6 : undefined }}>
+          <div className="term-toolbar-group term-actions">
+            {isMobile && tab.status === 'connected' && (
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="打开终端键盘"
+                onClick={() => {
+                  // Some mobile WebViews require an explicit tap to reopen the software keyboard.
+                  termRef.current?.blur()
+                  termRef.current?.focus()
+                }}
+              >
+                <Keyboard size={18} />
+              </button>
+            )}
             {!isMobile && isSsh && (
               <>
-                <button type="button" className="term-action-link" onClick={() => onOpenSftp(tab)} disabled={tab.status !== 'connected' && !demoMode}>
+                <button type="button" className="term-action-link" title="SFTP" onClick={() => onOpenSftp(tab)} disabled={tab.status !== 'connected' && !demoMode}>
                   <Folder size={14} /> SFTP
                 </button>
                 {!isSplitPane && (
                   <>
-                    <button type="button" className="term-action-link" onClick={onOpenDeploy}>
+                    <button type="button" className="term-action-link" title="部署" onClick={onOpenDeploy}>
                       <Layers size={14} /> 部署
                     </button>
-                    <button type="button" className="term-action-link" onClick={() => onOpenDiagnostics(tab.tabId)}>
+                    <button type="button" className="term-action-link" title="诊断" onClick={() => onOpenDiagnostics(tab.tabId)}>
                       <Network size={14} /> 诊断
                     </button>
                   </>
@@ -478,7 +498,7 @@ export function TerminalView(props: Props) {
                 )}
               </button>
             )}
-            {canInspect && !isMobile && !(isLocal && isSplitPane) && (
+            {canInspect && !isMobile && !isSplitPane && (
               <button
                 type="button"
                 className="icon-btn"
@@ -493,7 +513,7 @@ export function TerminalView(props: Props) {
               <button type="button" className="icon-btn" title="断开当前会话" aria-label="断开当前会话" onClick={() => onDisconnect(tab)}>
                 <Unplug size={16} />
               </button>
-            ) : isLocal && tab.status === 'connecting' ? null : (
+            ) : tab.status === 'connecting' ? null : (
               <button type="button" className="btn btn-sm btn-primary" onClick={() => onReconnect(tab)}>
                 <RotateCw size={13} /> {isLocal ? '重新打开' : '重新连接'}
               </button>
@@ -509,7 +529,7 @@ export function TerminalView(props: Props) {
             </Notice>
           </div>
         )}
-        {!isLocal && tab.status === 'connecting' && (
+        {!isLocal && tab.status === 'connecting' && !tab.runtimeId && (
           <div style={{ padding: 20 }}>
             <StepBar steps={['解析地址', '建立连接', '核对指纹', '打开终端']} current={2} />
             <div style={{ marginTop: 14 }}>
@@ -639,7 +659,7 @@ export function TerminalView(props: Props) {
           </div>
         ) : (
           <div className="term-footer-tools">
-            <div className="row-nowrap" style={{ gap: 6, overflow: 'hidden' }}>
+            <div className="row-nowrap">
               {isLocal ? (
                 <span className="row-nowrap"><SquareTerminal size={14} /> 本机终端</span>
               ) : (

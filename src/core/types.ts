@@ -90,6 +90,8 @@ export interface SessionTab {
   runtimeId?: string
   // A local shell exists only in memory. It cannot be imported as a host profile.
   protocol?: ProtocolKind | 'local'
+  // The saved profile can be edited while an SSH runtime is still connected.
+  sshEndpoint?: Pick<HostProfile, 'name' | 'host' | 'port' | 'username' | 'groupId'>
   localUser?: string
   localShell?: string
   status?: SessionStatus
@@ -682,6 +684,7 @@ export interface AppPreferences {
   terminalCursorBlink: boolean
   terminalScrollback: number
   terminalSemanticHighlight: boolean
+  terminalCompactDocker: boolean
   terminalColorScheme: 'default' | 'vivid' | 'matrix' | 'amber' | 'dracula'
   batchFlushEnabled: boolean
   monitorIntervalSec: number
