@@ -12,7 +12,7 @@
     "typecheck": "tsc --noEmit",
     "desktop": "electron .",
     "desktop:dev": "WYL_DEV_URL=http://127.0.0.1:5173 electron .",
-    "test": "node --test tests/transport.test.mjs && node --experimental-strip-types --test tests/monitor.test.ts tests/core.test.ts && node --test tests/desktop.test.mjs tests/mac-monitor.test.mjs tests/mac-terminal.test.mjs",
+    "test": "node --test tests/transport.test.mjs tests/directory.test.mjs && node --experimental-strip-types --test tests/monitor.test.ts tests/core.test.ts tests/mobile-directory.test.ts && node --test tests/desktop.test.mjs tests/mac-monitor.test.mjs tests/mac-terminal.test.mjs",
     "test:linux": "node --experimental-strip-types --test tests/linux-e2e.test.mjs",
     "test:sftp-navigation": "vite build && electron scripts/verify-sftp-navigation.mjs",
     "test:mac-local": "vite build && electron scripts/verify-mac-local.mjs",

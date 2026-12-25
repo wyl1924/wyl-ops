@@ -1,4 +1,5 @@
 #include <napi/native_api.h>
+#include "zip_guard.h"
 #include <arpa/inet.h>
 #include <netdb.h>
 #include <sys/socket.h>
@@ -10,6 +11,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <fcntl.h>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -18,6 +20,7 @@
 #include <vector>
 
 #ifdef WYL_HAS_LIBSSH2
+#include <openssl/rand.h>
 #include <libssh2.h>
 #include <libssh2_sftp.h>
 #endif
@@ -392,6 +395,16 @@ napi_value Exec(napi_env env, napi_callback_info info) {
 #endif
 }
 
+napi_value CheckZip(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value args[1];
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    if (argc != 1 || !wyl::safeZip(getStringArg(env, args[0]))) {
+        return throwJsError(env, "ZIP 损坏或包含不支持的分卷、加密、ZIP64、特殊文件或路径");
+    }
+    napi_value undef; napi_get_undefined(env, &undef); return undef;
+}
+
 napi_value SftpList(napi_env env, napi_callback_info info) {
 #ifdef WYL_HAS_LIBSSH2
     size_t argc = 2;
@@ -409,21 +422,33 @@ napi_value SftpList(napi_env env, napi_callback_info info) {
     std::lock_guard<std::mutex> lk(h->mtx);
     LIBSSH2_SFTP* sftp = libssh2_sftp_init(h->session);
     if (!sftp) return throwJsError(env, "无法初始化 SFTP 子系统");
-    char realBuf[1024] = {0};
+    char realBuf[16385] = {0};
     int rlen = libssh2_sftp_realpath(sftp, dirPath.c_str(), realBuf, sizeof(realBuf) - 1);
-    std::string resolved = rlen > 0 ? std::string(realBuf, static_cast<size_t>(rlen)) : dirPath;
+    if (rlen <= 0 || rlen >= sizeof(realBuf) - 1) {
+        libssh2_sftp_shutdown(sftp);
+        return throwJsError(env, "无法解析远端目录");
+    }
+    std::string resolved(realBuf, static_cast<size_t>(rlen));
     LIBSSH2_SFTP_HANDLE* dh = libssh2_sftp_opendir(sftp, resolved.c_str());
     if (!dh) {
         libssh2_sftp_shutdown(sftp);
         return throwJsError(env, "无法打开远端目录（不存在或无权限）");
     }
-    char nameBuf[512];
+    char nameBuf[4096];
     LIBSSH2_SFTP_ATTRIBUTES attrs;
     uint32_t idx = 0;
-    while (libssh2_sftp_readdir(dh, nameBuf, sizeof(nameBuf), &attrs) > 0) {
-        std::string name(nameBuf);
+    int count;
+    for (;;) {
+        attrs = {};
+        count = libssh2_sftp_readdir(dh, nameBuf, sizeof(nameBuf), &attrs);
+        if (count <= 0) break;
+        std::string name(nameBuf, static_cast<size_t>(count));
         if (name == "." || name == "..") continue;
-        const char* typeStr = LIBSSH2_SFTP_S_ISDIR(attrs.permissions) ? "dir" : LIBSSH2_SFTP_S_ISLNK(attrs.permissions) ? "link" : "file";
+        if (idx >= 50000 || name.find('/') != std::string::npos || name.find('\0') != std::string::npos) {
+            count = -1;
+            break;
+        }
+        const char* typeStr = LIBSSH2_SFTP_S_ISDIR(attrs.permissions) ? "dir" : LIBSSH2_SFTP_S_ISREG(attrs.permissions) ? "file" : "link";
         char modeBuf[16];
         snprintf(modeBuf, sizeof(modeBuf), "%04o", static_cast<unsigned>(attrs.permissions & 07777));
         napi_value item, vName, vType, vSize, vMode, vMtime;
@@ -440,8 +465,9 @@ napi_value SftpList(napi_env env, napi_callback_info info) {
         napi_set_named_property(env, item, "mtime", vMtime);
         napi_set_element(env, entriesArr, idx++, item);
     }
-    libssh2_sftp_closedir(dh);
+    int closeResult = libssh2_sftp_closedir(dh);
     libssh2_sftp_shutdown(sftp);
+    if (count < 0 || closeResult != 0) return throwJsError(env, "远端目录读取失败、包含无效名称或超过 50000 项");
 
     napi_create_string_utf8(env, resolved.c_str(), resolved.size(), &pathVal);
     napi_set_named_property(env, resultObj, "path", pathVal);
@@ -529,36 +555,63 @@ napi_value SftpUpload(napi_env env, napi_callback_info info) {
     std::string remotePath = getStringArg(env, args[2]);
     std::string conflict = getStringArg(env, args[3]);
 
+    struct stat local{};
+    if (::lstat(localPath.c_str(), &local) != 0 || !S_ISREG(local.st_mode)) {
+        return throwJsError(env, "只能上传普通文件");
+    }
     std::ifstream in(localPath, std::ios::binary);
     if (!in) return throwJsError(env, "无法读取本地待上传文件");
 
     std::lock_guard<std::mutex> lk(h->mtx);
-    LIBSSH2_SFTP* sftp = libssh2_sftp_init(h->session);
+    auto sftp = std::unique_ptr<LIBSSH2_SFTP, decltype(&libssh2_sftp_shutdown)>(
+        libssh2_sftp_init(h->session), libssh2_sftp_shutdown);
     if (!sftp) return throwJsError(env, "SFTP 初始化失败");
-    unsigned long flags = LIBSSH2_FXF_WRITE | LIBSSH2_FXF_CREAT | (conflict == "overwrite" ? LIBSSH2_FXF_TRUNC : LIBSSH2_FXF_EXCL);
-    LIBSSH2_SFTP_HANDLE* fh = libssh2_sftp_open(sftp, remotePath.c_str(), flags, 0644);
-    if (!fh) {
-        libssh2_sftp_shutdown(sftp);
-        return throwJsError(env, conflict == "overwrite" ? "无法写入远端文件" : "远端已存在同名文件（冲突已拦截）");
+    LIBSSH2_SFTP_ATTRIBUTES old{};
+    bool exists = libssh2_sftp_lstat(sftp.get(), remotePath.c_str(), &old) == 0;
+    if (exists && !LIBSSH2_SFTP_S_ISREG(old.permissions)) return throwJsError(env, "目标不是普通文件，已阻止覆盖");
+    if (exists && conflict != "overwrite") return throwJsError(env, "远端已存在同名文件");
+    if (!exists && libssh2_sftp_last_error(sftp.get()) != LIBSSH2_FX_NO_SUCH_FILE) {
+        return throwJsError(env, "无法检查远端目标");
     }
+
+    // Commit only a successfully closed file. A failed replace leaves the prior file intact.
+    unsigned char random[16];
+    if (RAND_bytes(random, sizeof(random)) != 1) return throwJsError(env, "无法创建临时文件名");
+    std::string temp = remotePath.substr(0, remotePath.rfind('/') + 1) + ".wyl-";
+    for (auto byte : random) {
+        char hex[3];
+        snprintf(hex, sizeof(hex), "%02x", byte);
+        temp += hex;
+    }
+    temp += ".part";
+    const auto flags = LIBSSH2_FXF_WRITE | LIBSSH2_FXF_CREAT | LIBSSH2_FXF_EXCL;
+    auto* fh = libssh2_sftp_open(sftp.get(), temp.c_str(), flags, 0600);
+    if (!fh) return throwJsError(env, "无法创建远端临时文件");
     char buf[65536];
-    while (in.good()) {
+    bool ok = true;
+    off_t sent = 0;
+    while (ok && in.good()) {
         in.read(buf, sizeof(buf));
         std::streamsize count = in.gcount();
         const char* ptr = buf;
         while (count > 0) {
             ssize_t written = libssh2_sftp_write(fh, ptr, static_cast<size_t>(count));
-            if (written < 0) {
-                libssh2_sftp_close(fh);
-                libssh2_sftp_shutdown(sftp);
-                return throwJsError(env, "SFTP 上传写入中断");
-            }
+            if (written <= 0) { ok = false; break; }
             ptr += written;
             count -= written;
+            sent += written;
         }
     }
-    libssh2_sftp_close(fh);
-    libssh2_sftp_shutdown(sftp);
+    if (libssh2_sftp_close(fh) != 0 || in.bad() || sent != local.st_size) ok = false;
+    int rc = -1;
+    if (ok) {
+        rc = exists ? libssh2_sftp_posix_rename(sftp.get(), temp.c_str(), remotePath.c_str())
+                    : libssh2_sftp_rename_ex(sftp.get(), temp.c_str(), temp.size(), remotePath.c_str(), remotePath.size(), 0);
+    }
+    if (rc != 0) {
+        libssh2_sftp_unlink(sftp.get(), temp.c_str());
+        return throwJsError(env, ok ? "无法提交远端文件，请确认服务器支持原子替换" : "SFTP 上传中断");
+    }
     napi_value undef; napi_get_undefined(env, &undef); return undef;
 #else
     (void)info;
@@ -576,24 +629,41 @@ napi_value SftpDownload(napi_env env, napi_callback_info info) {
     std::string remotePath = getStringArg(env, args[1]);
     std::string localPath = getStringArg(env, args[2]);
 
-    std::ofstream out(localPath, std::ios::binary | std::ios::trunc);
-    if (!out) return throwJsError(env, "无法创建本地临时下载文件");
-
     std::lock_guard<std::mutex> lk(h->mtx);
-    LIBSSH2_SFTP* sftp = libssh2_sftp_init(h->session);
+    auto sftp = std::unique_ptr<LIBSSH2_SFTP, decltype(&libssh2_sftp_shutdown)>(
+        libssh2_sftp_init(h->session), libssh2_sftp_shutdown);
     if (!sftp) return throwJsError(env, "SFTP 初始化失败");
-    LIBSSH2_SFTP_HANDLE* fh = libssh2_sftp_open(sftp, remotePath.c_str(), LIBSSH2_FXF_READ, 0);
-    if (!fh) {
-        libssh2_sftp_shutdown(sftp);
-        return throwJsError(env, "无法打开远端文件");
+    LIBSSH2_SFTP_ATTRIBUTES attrs{};
+    if (libssh2_sftp_lstat(sftp.get(), remotePath.c_str(), &attrs) != 0 ||
+        !LIBSSH2_SFTP_S_ISREG(attrs.permissions) || !(attrs.flags & LIBSSH2_SFTP_ATTR_SIZE)) {
+        return throwJsError(env, "只能下载可读取的普通文件");
+    }
+    auto* fh = libssh2_sftp_open(sftp.get(), remotePath.c_str(), LIBSSH2_FXF_READ, 0);
+    if (!fh) return throwJsError(env, "无法打开远端文件");
+    int fd = ::open(localPath.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+    if (fd < 0) {
+        libssh2_sftp_close(fh);
+        return throwJsError(env, "无法创建本地临时下载文件");
     }
     char buf[65536];
     ssize_t n;
+    uint64_t received = 0;
     while ((n = libssh2_sftp_read(fh, buf, sizeof(buf))) > 0) {
-        out.write(buf, n);
+        ssize_t pos = 0;
+        while (pos < n) {
+            ssize_t written = ::write(fd, buf + pos, n - pos);
+            if (written <= 0) break;
+            pos += written;
+        }
+        if (pos != n) break;
+        received += n;
     }
-    libssh2_sftp_close(fh);
-    libssh2_sftp_shutdown(sftp);
+    int closeFile = ::close(fd);
+    int closeRemote = libssh2_sftp_close(fh);
+    if (n != 0 || received != attrs.filesize || closeFile != 0 || closeRemote != 0) {
+        ::unlink(localPath.c_str());
+        return throwJsError(env, "SFTP 下载中断或文件不完整");
+    }
     napi_value undef; napi_get_undefined(env, &undef); return undef;
 #else
     (void)info;
@@ -644,6 +714,7 @@ napi_value Init(napi_env env, napi_value exports) {
         {"write", nullptr, Write, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"resize", nullptr, Resize, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"exec", nullptr, Exec, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"checkZip", nullptr, CheckZip, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"sftpList", nullptr, SftpList, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"sftpMkdir", nullptr, SftpMkdir, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"sftpRename", nullptr, SftpRename, nullptr, nullptr, nullptr, napi_default, nullptr},

@@ -20,13 +20,18 @@ import org.junit.rules.TemporaryFolder;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -40,6 +45,7 @@ import static org.junit.Assert.*;
 
 public class ClientTest implements HostKeys.Store, Client.Files {
     @Rule public TemporaryFolder home = new TemporaryFolder();
+    @Rule public TemporaryFolder local = new TemporaryFolder();
     private static final String HOST = "127.0.0.1";
     private final String secret = UUID.randomUUID().toString();
     private final SshServer server = SshServer.setUpDefaultServer();
@@ -91,6 +97,42 @@ public class ClientTest implements HostKeys.Store, Client.Files {
     }
     @Override public byte[] key(String path) { return key.toByteArray(); }
     @Override public JSONObject pickFile(boolean inspect) { throw new AssertionError(); }
+    @Override public File cacheDir() { return local.getRoot(); }
+    @Override public TransferDirectory pickTransferDirectory(boolean write) throws Exception {
+        return new TestDirectory(local.getRoot().toPath(), write);
+    }
+
+    private static final class TestDirectory extends TransferDirectory {
+        TestDirectory(Path root, boolean writable) throws IOException { super(entry(root), writable); }
+
+        static Entry entry(Path path) throws IOException {
+            String type = Files.isSymbolicLink(path) ? "link" : Files.isDirectory(path) ? "dir" : "file";
+            return new Entry(path.toString(), path.getFileName().toString(), type, Files.size(path),
+                    Files.getLastModifiedTime(path).toMillis() / 1000);
+        }
+
+        @Override List<Entry> children(Entry parent) throws Exception {
+            List<Entry> result = new ArrayList<>();
+            try (var stream = Files.newDirectoryStream(Path.of(parent.id))) {
+                for (Path child : stream) result.add(entry(child));
+            }
+            return result;
+        }
+
+        @Override Entry create(Entry parent, String name, boolean directory) throws Exception {
+            Path child = Path.of(parent.id, name);
+            return entry(directory ? Files.createDirectory(child) : Files.createFile(child));
+        }
+
+        @Override Entry rename(Entry item, String name) throws Exception {
+            Path before = Path.of(item.id);
+            return entry(Files.move(before, before.resolveSibling(name)));
+        }
+
+        @Override void delete(Entry item) throws Exception { Files.delete(Path.of(item.id)); }
+        @Override InputStream openRead(Entry item) throws Exception { return Files.newInputStream(Path.of(item.id)); }
+        @Override OutputStream openWrite(Entry item) throws Exception { return Files.newOutputStream(Path.of(item.id)); }
+    }
     @Override public InputStream upload(String path) { return new ByteArrayInputStream("数据".getBytes(UTF_8)); }
     @Override public boolean download(String name, Client.Download action) throws Exception {
         action.transfer(downloaded);
@@ -161,6 +203,88 @@ public class ClientTest implements HostKeys.Store, Client.Files {
         request.put("path", "/files");
         assertEquals("b1.txt", ((JSONObject) invoke("list")).getJSONArray("entries")
                 .getJSONObject(0).getString("name"));
+    }
+
+    @Test(timeout = 30000) public void scopedDirectoryAndSftpTransfers() throws Exception {
+        connect();
+        String root = ((JSONObject) invoke("pickTransferDirectory")).getString("path");
+        assertFalse(root.contains("/"));
+        request.put("root", root).put("path", "子目录");
+        assertThrows(IOException.class, () -> invoke("directoryMkdir"));
+        invoke("directoryRelease");
+        assertThrows(IOException.class, () -> invoke("directoryList"));
+        request.put("write", true);
+        root = ((JSONObject) invoke("pickTransferDirectory")).getString("path");
+        request.put("root", root).put("path", "子目录");
+        invoke("directoryMkdir");
+        request.put("path", "");
+        JSONObject child = ((JSONObject) invoke("directoryList")).getJSONArray("entries").getJSONObject(0);
+        assertEquals("子目录", child.getString("name"));
+        assertEquals("dir", child.getString("type"));
+        for (String path : List.of(".", "..", "../other", "/a", "a/../b", "a//b", "a/", "a\\b", "a\0b", "C:/a")) {
+            request.put("path", path);
+            assertThrows(IOException.class, () -> invoke("directoryList"));
+        }
+        Path localChild = local.getRoot().toPath().resolve("子目录");
+        Path data = localChild.resolve("数据.txt");
+        Files.write(data, "hello".getBytes(UTF_8));
+        home.newFolder("remote");
+        request.put("path", "子目录/数据.txt").put("remotePath", "/remote/测试*.txt");
+        invoke("directoryUpload");
+        assertThrows(IOException.class, () -> invoke("directoryUpload"));
+        assertThrows(IOException.class, () -> invoke("directoryDownload"));
+        request.put("conflict", "overwrite");
+        Files.write(data, "other".getBytes(UTF_8));
+        invoke("directoryDownload");
+        assertEquals("hello", new String(Files.readAllBytes(data), UTF_8));
+        Files.delete(data);
+        request.put("conflict", "error");
+        invoke("directoryDownload");
+        assertEquals("hello", new String(Files.readAllBytes(data), UTF_8));
+        request.put("conflict", "overwrite");
+        invoke("directoryUpload");
+        request.put("path", "子目录");
+        assertThrows(IOException.class, () -> invoke("directoryUpload"));
+        assertThrows(IOException.class, () -> invoke("directoryDownload"));
+        request.put("path", "子目录/数据.txt").put("remotePath", "/remote");
+        assertThrows(IOException.class, () -> invoke("directoryUpload"));
+        assertThrows(IOException.class, () -> invoke("directoryDownload"));
+        assertEquals("hello", new String(Files.readAllBytes(data), UTF_8));
+        assertArrayEquals(new String[]{"数据.txt"}, localChild.toFile().list());
+        request.put("remotePath", "/remote/../escape");
+        assertThrows(IOException.class, () -> invoke("directoryUpload"));
+        Files.createSymbolicLink(localChild.resolve("link"), data);
+        request.put("path", "子目录/link").put("remotePath", "/remote/link");
+        assertThrows(IOException.class, () -> invoke("directoryUpload"));
+        assertThrows(IOException.class, () -> invoke("directoryDownload"));
+        request.put("sourceSession", request.getString("session"));
+        connect();
+        request.put("targetSession", request.getString("session")).put("sourcePath", "/remote/测试*.txt")
+                .put("targetPath", "/remote/copied.txt").put("conflict", "error");
+        invoke("directoryRelay");
+        assertEquals("hello", new String(Files.readAllBytes(home.getRoot().toPath().resolve("remote/copied.txt")), UTF_8));
+        assertThrows(IOException.class, () -> invoke("directoryRelay"));
+        assertArrayEquals(new String[]{"子目录"}, local.getRoot().list());
+    }
+
+    @Test public void directoryReadOnlyGrantAndFailedWrites() throws Exception {
+        Path input = local.newFile("input").toPath();
+        Files.write(input, "original".getBytes(UTF_8));
+        TransferDirectory source = pickTransferDirectory(false);
+        assertEquals(1, source.list("").getJSONArray("entries").length());
+        try (InputStream in = source.read("input")) {
+            assertArrayEquals("original".getBytes(UTF_8), in.readAllBytes());
+        }
+        assertThrows(IOException.class, () -> source.write("input", true, out -> out.write(0)));
+        TransferDirectory target = pickTransferDirectory(true);
+        for (String name : List.of("input", "new")) {
+            assertThrows(IOException.class, () -> target.write(name, true, out -> {
+                out.write(0);
+                throw new IOException("interrupted");
+            }));
+        }
+        assertArrayEquals("original".getBytes(UTF_8), Files.readAllBytes(input));
+        assertArrayEquals(new String[]{"input"}, local.getRoot().list());
     }
 
     @Test(timeout = 15000) public void telnetNegotiationAndShell() throws Exception {

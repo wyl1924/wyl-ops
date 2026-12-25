@@ -2,6 +2,7 @@ import { common } from '@kit.AbilityKit';
 import { fileIo } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
 import wylSsh from 'libwyl_ssh.so';
+import { DirectoryBridge } from './DirectoryBridge';
 import { DocumentBridge } from './DocumentBridge';
 import { HostKeyStore } from './HostKeyStore';
 import { NetworkDiagnostics } from './NetworkDiagnostics';
@@ -25,6 +26,7 @@ export class BridgeRouter {
   private readonly storePath: string;
   private readonly vault: SecretVault;
   private readonly hostKeys: HostKeyStore;
+  private readonly directories: DirectoryBridge;
   private readonly docs: DocumentBridge;
   private readonly emit: EventEmitter;
 
@@ -38,6 +40,7 @@ export class BridgeRouter {
     this.vault = new SecretVault(context.filesDir);
     this.hostKeys = new HostKeyStore(context.filesDir);
     this.docs = new DocumentBridge(context);
+    this.directories = new DirectoryBridge(context, this.docs);
     this.emit = emit;
   }
 
@@ -140,6 +143,22 @@ export class BridgeRouter {
 
       case 'pickFile':
         return (await this.docs.pickFile(Boolean(params['inspect']))) as Object | null;
+
+      case 'pickTransferDirectory':
+        return await this.directories.pick(params['write'] === true);
+      case 'directoryList':
+        return this.directories.list(params);
+      case 'directoryMkdir':
+        this.directories.mkdir(params);
+        return null;
+      case 'directoryUpload':
+      case 'directoryDownload':
+      case 'directoryRelay':
+        this.directories.transfer(method, params);
+        return null;
+      case 'directoryRelease':
+        await this.directories.release(String(params['root']), params['completed'] === true);
+        return null;
 
       case 'devices':
         return new Array<Object>();
@@ -303,8 +322,12 @@ export class BridgeRouter {
         const remote = String(params['remotePath'] ?? '');
         const name = remote.split('/').pop() || 'download.bin';
         const tmpPath = `${this.context.cacheDir}/dl-${Date.now()}-${name}`;
-        wylSsh.sftpDownload(String(params['session'] ?? ''), remote, tmpPath);
-        return await this.docs.saveDownloadedFile(tmpPath, name);
+        try {
+          wylSsh.sftpDownload(String(params['session'] ?? ''), remote, tmpPath);
+          return await this.docs.saveDownloadedFile(tmpPath, name);
+        } finally {
+          if (fileIo.accessSync(tmpPath)) fileIo.unlinkSync(tmpPath);
+        }
       }
 
       case 'close': {
@@ -321,6 +344,7 @@ export class BridgeRouter {
   }
 
   closeAll(): void {
+    this.directories.clear();
     this.telnets.forEach((t) => t.close());
     this.telnets.clear();
     this.sshSessions.forEach((sid) => wylSsh.close(sid));

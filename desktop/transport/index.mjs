@@ -205,8 +205,13 @@ export async function connect(profile, confirmHost, knownHosts = join(homedir(),
   async function files(operation) {
     const { child, done } = await start(['-T', '-s'], 'sftp')
     let expired = false
-    const timer = setTimeout(() => { expired = true; child.kill() }, 45_000)
-    const client = new Sftp(child, () => timer.refresh())
+    // During a relay the other host may spend minutes scanning or verifying.
+    // Only count time waiting for an outstanding SFTP reply.
+    let timer
+    const client = new Sftp(child, waiting => {
+      if (waiting) timer = setTimeout(() => { expired = true; child.kill() }, 45_000)
+      else clearTimeout(timer)
+    })
     try {
       await client.init()
       return await operation(client)
@@ -245,9 +250,10 @@ export async function connect(profile, confirmHost, knownHosts = join(homedir(),
     if (result.code !== 0 || result.error) throw failure(result)
   }
 
+  const endpoint = JSON.stringify([host, profile.port, profile.username, profile.jump || ''])
   const transferOptions = options => ({
     metadataDir: join(dirname(knownHosts), 'transfers'),
-    endpoint: JSON.stringify([host, profile.port, profile.username, profile.jump || '']),
+    endpoint,
     ...options,
     scp: options?.protocol === 'scp' ? copy : undefined,
   })
@@ -306,6 +312,7 @@ export async function connect(profile, confirmHost, knownHosts = join(homedir(),
   } catch (error) { close(); throw error }
   return {
     exec,
+    endpoint,
     close,
     tunnel,
     files,

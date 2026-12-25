@@ -29,6 +29,7 @@ public protocol SshTransportProvider: Sendable {
 
 public protocol DocumentPickerProvider: Sendable {
     func pickFile(inspect: Bool) async throws -> [String: Any]?
+    func pickDirectory() async throws -> URL?
 }
 
 /// Complete JSON-RPC router shared by iOS WKWebView host and SwiftPM unit tests.
@@ -42,6 +43,7 @@ public final class BridgeRouter: @unchecked Sendable {
     private let emitEvent: ([String: Any]) -> Void
 
     private let lock = NSLock()
+    private var directories: [String: TransferDirectory] = [:]
     private var telnetSessions: [String: TelnetSession] = [:]
     private var sshSessions: [String: SshSessionProtocol] = [:]
     private var pendingTrust: [String: CheckedContinuation<Bool, Never>] = [:]
@@ -150,6 +152,47 @@ public final class BridgeRouter: @unchecked Sendable {
                 throw NSError(domain: "WylOps.Files", code: 1, userInfo: [NSLocalizedDescriptionKey: "当前环境未接入 iOS 文件选择器"])
             }
             return try await picker.pickFile(inspect: params["inspect"] as? Bool ?? false)
+
+        case "pickTransferDirectory":
+            guard let picker = docPicker else { throw directoryError("文件选择器不可用") }
+            guard let url = try await picker.pickDirectory() else { return nil }
+            let id = UUID().uuidString
+            let folder = try TransferDirectory(root: url, writable: params["write"] as? Bool == true)
+            lock.withLock { directories[id] = folder }
+            return ["path": id, "name": url.lastPathComponent]
+
+        case "directoryRelease":
+            _ = lock.withLock { directories.removeValue(forKey: params["root"] as? String ?? "") }
+            return nil
+
+        case "directoryList", "directoryMkdir", "directoryUpload", "directoryDownload":
+            guard let id = params["root"] as? String, let path = params["path"] as? String,
+                  let folder = lock.withLock({ directories[id] }) else { throw directoryError("请重新选择目录") }
+            if method == "directoryList" { return try folder.list(path) }
+            if method == "directoryMkdir" { try folder.mkdir(path); return nil }
+            guard let sid = params["session"] as? String, let ssh = lock.withLock({ sshSessions[sid] }),
+                  let remote = params["remotePath"] as? String else { throw directoryError("请重新连接 SSH 会话") }
+            let policy = params["conflict"] as? String ?? "error"
+            if method == "directoryUpload" {
+                try await folder.upload(path, remote: remote, policy: policy, ssh: ssh)
+            } else {
+                try await folder.download(path, remote: remote, policy: policy, ssh: ssh)
+            }
+            return nil
+
+        case "directoryRelay":
+            guard let src = params["sourceSession"] as? String, let dst = params["targetSession"] as? String,
+                  let source = lock.withLock({ sshSessions[src] }), let destination = lock.withLock({ sshSessions[dst] }),
+                  let from = params["sourcePath"] as? String, let to = params["targetPath"] as? String else {
+                throw directoryError("中转需要两个在线的 SSH 会话")
+            }
+            let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: temp) }
+            guard try await source.sftpDownload(remotePath: from, localPath: temp.path) else {
+                throw directoryError("中转下载未完成")
+            }
+            try await destination.sftpUpload(localPath: temp.path, remotePath: to, conflict: params["conflict"] as? String ?? "error")
+            return nil
 
         case "devices":
             // iOS does not expose generic USB-TTL serial or classic Bluetooth SPP without MFi/ExternalAccessory entitlement
@@ -359,6 +402,7 @@ public final class BridgeRouter: @unchecked Sendable {
         let (telnets, sshs) = lock.withLock {
             let t = Array(telnetSessions.values)
             let s = Array(sshSessions.values)
+            directories.removeAll()
             telnetSessions.removeAll()
             sshSessions.removeAll()
             return (t, s)

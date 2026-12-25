@@ -23,6 +23,12 @@ func expect(_ cond: Bool, _ msg: String) throws {
     if !cond { throw CheckError.failed(msg) }
 }
 
+private struct SelectedDirectory: DocumentPickerProvider {
+    let root: URL
+    func pickDirectory() async throws -> URL? { root }
+    func pickFile(inspect: Bool) async throws -> [String: Any]? { nil }
+}
+
 @main
 struct WylOpsCoreSelfTest {
     static func main() async {
@@ -42,11 +48,39 @@ struct WylOpsCoreSelfTest {
             try await testNetworkDiagnostics()
             print("✔ iOS NetworkDiagnostics: real loopback TCP open/refused, HTTP 200 & DNS resolution")
 
-            print("ALL 4 iOS WylOpsCore SWIFT NATIVE TESTS PASSED")
+            try await testDirectory(tempDir)
+            print("✔ iOS folder grants: empty folders, read-only access, traversal, symlinks and release")
+            print("ALL 5 iOS WylOpsCore SWIFT NATIVE TESTS PASSED")
         } catch {
             fputs("✖ iOS WylOpsCoreSelfTest FAILED: \(error)\n", stderr)
             exit(1)
         }
+    }
+
+    static func testDirectory(_ base: URL) async throws {
+        let root = base.appendingPathComponent("picked")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        let router = BridgeRouter(dataDir: base, docPicker: SelectedDirectory(root: root), emitEvent: { _ in })
+        func pick(_ write: Bool) async throws -> String {
+            let grant = try await router.invoke(method: "pickTransferDirectory", params: ["write": write]) as? [String: String]
+            guard let id = grant?["path"] else { throw CheckError.failed("missing directory grant") }
+            return id
+        }
+        let token = try await pick(true)
+        _ = try await router.invoke(method: "directoryMkdir", params: ["root": token, "path": "空 目录"])
+        let listing = try await router.invoke(method: "directoryList", params: ["root": token, "path": ""]) as? [String: Any]
+        let entries = listing?["entries"] as? [[String: Any]]
+        try expect(entries?.first?["name"] as? String == "空 目录", "missing empty directory")
+        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("link"), withDestinationURL: base)
+        let read = try await pick(false)
+        _ = try await router.invoke(method: "directoryRelease", params: ["root": token])
+        for (id, path) in [(token, "revoked"), (read, "readonly"), (try await pick(true), "../escape"), (try await pick(true), "link/escape")] {
+            do {
+                _ = try await router.invoke(method: "directoryMkdir", params: ["root": id, "path": path])
+            } catch { continue }
+            throw CheckError.failed("unsafe folder accepted: " + path)
+        }
+        await router.closeAll()
     }
 
     static func testHostKeyStore(tempDir: URL) async throws {

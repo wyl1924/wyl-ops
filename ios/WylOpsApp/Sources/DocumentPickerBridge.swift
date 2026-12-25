@@ -12,11 +12,27 @@ final class IosDocumentPickerBridge: NSObject, DocumentPickerProvider, UIDocumen
     private var continuation: CheckedContinuation<[String: Any]?, Error>?
     private var inspectRequested = false
 
+    func pickDirectory() async throws -> URL? {
+        try await present(inspect: false, directory: true)?["url"] as? URL
+    }
+
     func pickFile(inspect: Bool) async throws -> [String: Any]? {
+        try await present(inspect: inspect, directory: false)
+    }
+
+    private var directoryRequested = false
+
+    private func present(inspect: Bool, directory: Bool) async throws -> [String: Any]? {
         try await withCheckedThrowingContinuation { cont in
             DispatchQueue.main.async { [weak self] in
                 guard let self else { cont.resume(returning: nil); return }
+                guard self.lock.withLock({ self.continuation == nil }) else {
+                    cont.resume(throwing: NSError(domain: "WylOps.Picker", code: 1,
+                        userInfo: [NSLocalizedDescriptionKey: "请先完成上一次文件选择"]))
+                    return
+                }
                 self.lock.withLock {
+                    self.directoryRequested = directory
                     self.continuation = cont
                     self.inspectRequested = inspect
                 }
@@ -24,7 +40,7 @@ final class IosDocumentPickerBridge: NSObject, DocumentPickerProvider, UIDocumen
                     self.finish(with: .success(nil))
                     return
                 }
-                let picker = UIDocumentPickerViewController(forOpeningContentTypes: [UTType.item], asCopy: true)
+                let picker = UIDocumentPickerViewController(forOpeningContentTypes: [directory ? UTType.folder : UTType.item], asCopy: !directory)
                 picker.allowsMultipleSelection = false
                 picker.delegate = self
                 rootVC.present(picker, animated: true)
@@ -39,6 +55,10 @@ final class IosDocumentPickerBridge: NSObject, DocumentPickerProvider, UIDocumen
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
         guard let url = urls.first else {
             finish(with: .success(nil))
+            return
+        }
+        if lock.withLock({ directoryRequested }) {
+            finish(with: .success(["url": url]))
             return
         }
         let needInspect = lock.withLock { inspectRequested }

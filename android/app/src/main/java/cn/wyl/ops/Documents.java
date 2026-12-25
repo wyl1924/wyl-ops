@@ -9,6 +9,7 @@ import android.provider.OpenableColumns;
 
 import org.json.JSONObject;
 
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -36,6 +37,20 @@ final class Documents implements Client.Files {
                 ? Intent.ACTION_OPEN_DOCUMENT : Intent.ACTION_CREATE_DOCUMENT)
                 .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
         if (filename != null) intent.putExtra(Intent.EXTRA_TITLE, filename);
+        return choose(intent);
+    }
+
+    @Override public TransferDirectory pickTransferDirectory(boolean write) throws Exception {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        if (write) intent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        Uri tree = choose(intent);
+        return tree == null ? null : new DocumentTree(resolver, tree, write);
+    }
+
+    @Override public File cacheDir() { return activity.getCacheDir(); }
+
+    private Uri choose(Intent intent) throws Exception {
         CompletableFuture<Uri> request = new CompletableFuture<>();
         activity.runOnUiThread(() -> {
             if (pending != null || activity.isDestroyed()) {

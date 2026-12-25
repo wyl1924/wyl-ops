@@ -137,19 +137,20 @@ private final class CitadelSshSession: SshSessionProtocol, @unchecked Sendable {
     func sftpList(path: String) async throws -> [String: Any] {
         let sftp = try await client.openSFTP()
         defer { Task { try? await sftp.close() } }
-        let items = try await sftp.listDirectory(atPath: path)
+        let resolved = try await sftp.getRealPath(atPath: path)
+        let items = try await sftp.listDirectory(atPath: resolved)
         let entries: [[String: Any]] = items.flatMap { $0.components }.compactMap { item in
             guard item.filename != ".", item.filename != ".." else { return nil }
-            let isDir = ((item.attributes.permissions ?? 0) & 0o170000) == 0o040000
+            let mode = (item.attributes.permissions ?? 0) & 0o170000
             return [
                 "name": item.filename,
-                "type": isDir ? "dir" : "file",
+                "type": mode == 0o040000 ? "dir" : mode == 0o100000 ? "file" : "link",
                 "size": Int64(item.attributes.size ?? 0),
                 "mode": String(format: "%04o", (item.attributes.permissions ?? 0o644) & 0o7777),
                 "mtime": Int64(item.attributes.accessModificationTime?.modificationTime.timeIntervalSince1970 ?? 0),
             ]
         }
-        return ["path": path, "entries": entries]
+        return ["path": resolved, "entries": entries]
     }
 
     func sftpMkdir(path: String) async throws {
@@ -172,26 +173,75 @@ private final class CitadelSshSession: SshSessionProtocol, @unchecked Sendable {
     }
 
     func sftpUpload(localPath: String, remotePath: String, conflict: String) async throws {
-        let data = try Data(contentsOf: URL(fileURLWithPath: localPath))
         let sftp = try await client.openSFTP()
         defer { Task { try? await sftp.close() } }
-        let flags: SFTPOpenFileFlags = conflict == "overwrite" ? [.write, .create, .truncate] : [.write, .create, .forceCreate]
-        try await sftp.withFile(filePath: remotePath, flags: flags) { file in
-            try await file.write(ByteBuffer(bytes: data))
+        let parent = (remotePath as NSString).deletingLastPathComponent
+        let staged = (parent as NSString).appendingPathComponent(".wyl-\(UUID().uuidString).part")
+        do {
+            try await sftp.withFile(filePath: staged, flags: [.write, .create, .forceCreate]) { file in
+                let input = try FileHandle(forReadingFrom: URL(fileURLWithPath: localPath))
+                defer { try? input.close() }
+                var offset: UInt64 = 0
+                while let chunk = try input.read(upToCount: 256 * 1024), !chunk.isEmpty {
+                    try await file.write(ByteBuffer(bytes: chunk), at: offset)
+                    offset += UInt64(chunk.count)
+                }
+            }
+            // Standard SFTP v3 rename refuses existing targets. On an explicit
+            // replacement keep the old file until the staged file is committed.
+            do {
+                try await sftp.rename(at: staged, to: remotePath)
+            } catch {
+                let name = (remotePath as NSString).lastPathComponent
+                let entries = try await sftp.listDirectory(atPath: parent.isEmpty ? "." : parent)
+                guard let old = entries.flatMap({ $0.components }).first(where: { $0.filename == name }) else { throw error }
+                guard conflict == "overwrite", ((old.attributes.permissions ?? 0) & 0o170000) == 0o100000 else {
+                    throw NSError(domain: "WylOps.SFTP", code: 1, userInfo: [NSLocalizedDescriptionKey: "目标文件已存在"])
+                }
+                let backup = staged + ".bak"
+                try await sftp.rename(at: remotePath, to: backup)
+                do { try await sftp.rename(at: staged, to: remotePath) }
+                catch {
+                    try await sftp.rename(at: backup, to: remotePath)
+                    throw error
+                }
+                try? await sftp.remove(at: backup)
+            }
+        } catch {
+            try? await sftp.remove(at: staged)
+            throw error
         }
     }
 
     func sftpDownload(remotePath: String, localPath: String) async throws -> Bool {
         let sftp = try await client.openSFTP()
         defer { Task { try? await sftp.close() } }
-        let buf = try await sftp.withFile(filePath: remotePath, flags: .read) { file in
-            try await file.readAll()
-        }
         let outURL = localPath.isEmpty
             ? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
                 .appendingPathComponent((remotePath as NSString).lastPathComponent)
             : URL(fileURLWithPath: localPath)
-        try Data(buf.readableBytesView).write(to: outURL, options: .atomic)
+        let staging = outURL.deletingLastPathComponent().appendingPathComponent(".wyl-\(UUID().uuidString).part")
+        let fm = FileManager.default
+        try Data().write(to: staging, options: .withoutOverwriting)
+        defer { try? fm.removeItem(at: staging) }
+        try await sftp.withFile(filePath: remotePath, flags: .read) { file in
+            let output = try FileHandle(forWritingTo: staging)
+            defer { try? output.close() }
+            guard let size = try await file.readAttributes().size else { throw CocoaError(.fileReadUnknown) }
+            var offset: UInt64 = 0
+            while offset < size {
+                let chunk = try await file.read(from: offset, length: UInt32(min(32_000, size - offset)))
+                guard chunk.readableBytes > 0 else { throw CocoaError(.fileReadCorruptFile) }
+                try output.write(contentsOf: Data(chunk.readableBytesView))
+                offset += UInt64(chunk.readableBytes)
+            }
+            try output.synchronize()
+        }
+        if localPath.isEmpty && fm.fileExists(atPath: outURL.path) {
+            _ = try fm.replaceItemAt(outURL, withItemAt: staging)
+        } else {
+            try fm.moveItem(at: staging, to: outURL)
+        }
         return true
     }
 

@@ -7,6 +7,9 @@ import com.jcraft.jsch.SftpException;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -23,6 +26,8 @@ final class Client implements AutoCloseable {
 
     interface Files {
         JSONObject pickFile(boolean inspect) throws Exception;
+        TransferDirectory pickTransferDirectory(boolean write) throws Exception;
+        File cacheDir();
         byte[] key(String path) throws Exception;
         InputStream upload(String path) throws Exception;
         boolean download(String name, Download action) throws Exception;
@@ -37,6 +42,7 @@ final class Client implements AutoCloseable {
     private final NetworkDiagnostics diagnostics = new NetworkDiagnostics();
     private final RdpProxyServer rdpProxy = new RdpProxyServer();
     private final Map<String, TerminalSession> sessions = new ConcurrentHashMap<>();
+    private final Map<String, TransferDirectory> directories = new ConcurrentHashMap<>();
     private boolean closed;
 
     Client(HostKeys keys, Files files, Devices devices) {
@@ -78,6 +84,48 @@ final class Client implements AutoCloseable {
     Object invoke(String method, JSONObject params, Consumer<JSONObject> events) throws Exception {
         if (method.equals("devices")) return devices.list(params.getString("protocol"));
         if (method.equals("pickFile")) return files.pickFile(params.optBoolean("inspect", false));
+        if (method.equals("pickTransferDirectory")) {
+            TransferDirectory dir = files.pickTransferDirectory(Boolean.TRUE.equals(params.opt("write")));
+            if (dir == null) return null;
+            String token = UUID.randomUUID().toString();
+            synchronized (this) {
+                if (closed) throw new IOException("客户端已关闭");
+                directories.put(token, dir);
+            }
+            return new JSONObject().put("path", token).put("name", dir.name());
+        }
+        if (method.equals("directoryRelay")) {
+            relay(params);
+            return null;
+        }
+        if (method.startsWith("directory")) {
+            String root = params.getString("root");
+            if (method.equals("directoryRelease")) {
+                directories.remove(root);
+                return null;
+            }
+            TransferDirectory directory = directories.get(root);
+            if (directory == null) throw new IOException("请重新选择本机文件夹");
+            String path = params.getString("path");
+            switch (method) {
+                case "directoryList": return directory.list(path);
+                case "directoryMkdir": directory.mkdir(path); return null;
+                case "directoryUpload": case "directoryDownload":
+                    SshSession ssh = requireSsh(params.getString("session"));
+                    String remote = params.getString("remotePath");
+                    String conflict = conflictPolicy(params);
+                    if (method.equals("directoryUpload")) {
+                        try (InputStream in = directory.read(path)) {
+                            uploadFile(ssh, remote, in, conflict);
+                        }
+                    } else {
+                        directory.write(path, conflict.equals("overwrite"),
+                                out -> downloadFile(ssh, remote, out));
+                    }
+                    return null;
+                default: throw new IOException("不支持的文件夹操作");
+            }
+        }
         if (method.equals("knownHostsList")) return keys.listEntries();
         if (method.equals("knownHostsRemove")) return keys.removeEntry(params.getString("id"));
         if (method.equals("diagTcp")) return diagnostics.tcp(params);
@@ -216,6 +264,50 @@ final class Client implements AutoCloseable {
         return null;
     }
 
+    private SshSession requireSsh(String id) throws IOException {
+        TerminalSession session = sessions.get(id);
+        if (!(session instanceof SshSession)) throw new IOException("请先连接 SSH 主机");
+        return (SshSession) session;
+    }
+
+    private static String conflictPolicy(JSONObject params) throws Exception {
+        String conflict = params.optString("conflict", "error");
+        if (!conflict.equals("error") && !conflict.equals("overwrite")) throw new IOException("无效的冲突处理方式");
+        return conflict;
+    }
+
+    private static void uploadFile(SshSession session, String remote, InputStream in, String conflict) throws Exception {
+        session.sftp(channel -> {
+            RemoteFiles.upload(channel, RemoteFiles.transferPath(channel, remote), in, conflict);
+            return null;
+        });
+    }
+
+    private static void downloadFile(SshSession session, String remote, OutputStream out) throws Exception {
+        session.sftp(channel -> {
+            RemoteFiles.downloadFile(channel, remote, out);
+            return null;
+        });
+    }
+
+    private void relay(JSONObject params) throws Exception {
+        SshSession source = requireSsh(params.getString("sourceSession"));
+        SshSession target = requireSsh(params.getString("targetSession"));
+        String from = params.getString("sourcePath");
+        String to = params.getString("targetPath");
+        String conflict = conflictPolicy(params);
+        if (source == target && from.equals(to)) throw new IOException("源文件和目标文件相同");
+        File temp = File.createTempFile("wyl-relay-", ".part", files.cacheDir());
+        try (FileOutputStream out = new FileOutputStream(temp); FileInputStream in = new FileInputStream(temp)) {
+            // Unlink while both descriptors are open so even a process death cannot leave a copy.
+            java.nio.file.Files.delete(temp.toPath());
+            downloadFile(source, from, out);
+            uploadFile(target, to, in, conflict);
+        } finally {
+            java.nio.file.Files.deleteIfExists(temp.toPath());
+        }
+    }
+
     private Object ssh(String method, JSONObject params, SshSession ssh) throws Exception {
         switch (method) {
             case "exec":
@@ -260,6 +352,7 @@ final class Client implements AutoCloseable {
 
     @Override public synchronized void close() {
         closed = true;
+        directories.clear();
         rdpProxy.close();
         for (TerminalSession session : sessions.values()) session.close();
         sessions.clear();

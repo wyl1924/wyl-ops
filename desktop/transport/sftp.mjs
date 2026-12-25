@@ -43,8 +43,7 @@ class Packet {
   name() {
     const name = new TextDecoder('utf-8', { fatal: true }).decode(this.string())
     this.string() // longname is presentation only, never parse it
-    const { regular, ...attrs } = this.attrs()
-    return { name, ...attrs }
+    return { name, ...this.attrs() }
   }
   attrs() {
     const flags = this.uint()
@@ -79,19 +78,19 @@ async function* packets(stream) {
 // One operation and one outstanding request per SSH subsystem. Transfers use
 // bounded chunks, with private staging files until CLOSE and rename succeed.
 export class Sftp {
-  constructor(child, refresh = () => {}) {
-    this.refresh = refresh
+  constructor(child, waiting = () => {}) {
+    this.waiting = waiting
     this.output = child.stdin
     this.incoming = packets(child.stdout)
     this.nextId = 0
   }
 
   async request(type, expected, ...parts) {
-    this.refresh()
     const id = type === FX.INIT ? 3 : ++this.nextId
     const payload = Buffer.concat([Buffer.from([type]), uint(id), ...parts])
     this.output.write(Buffer.concat([uint(payload.length), payload]))
-    const { value: response } = await this.incoming.next()
+    this.waiting(true)
+    const { value: response } = await this.incoming.next().finally(() => this.waiting(false))
     if (!response) throw new Error('SFTP 连接已断开')
     if (response.id !== id) throw new Error('SFTP 版本或响应序号不匹配')
     if (response.type === FX.STATUS) {
@@ -122,24 +121,28 @@ export class Sftp {
     await this.request(FX.SETSTAT, FX.STATUS, string(path), uint(4), uint(mode))
   }
 
-  async list(path) {
+  async list(path, signal) {
     const real = await this.request(FX.REALPATH, FX.NAME, string(path))
     if (real.uint() !== 1) throw new Error('SFTP 无法解析路径')
     const resolved = real.name().name
     const handle = string((await this.request(FX.OPENDIR, FX.HANDLE, string(resolved))).string())
     const entries = []
-    while (true) {
-      const response = await this.request(FX.READDIR, FX.NAME, handle)
-      if (!response) break
-      const count = response.uint()
-      if (!count || entries.length + count > 50_000) throw new Error('目录过大或目录数据异常')
-      for (let i = 0; i < count; i++) {
-        const entry = response.name()
-        if (!entry.name || /[\/\0]/.test(entry.name)) throw new Error('无效的远程文件名')
-        if (entry.name !== '.' && entry.name !== '..') entries.push(entry)
+    try {
+      while (true) {
+        signal?.throwIfAborted()
+        const response = await this.request(FX.READDIR, FX.NAME, handle)
+        if (!response) break
+        const count = response.uint()
+        if (!count || entries.length + count > 50_000) throw new Error('目录过大或目录数据异常')
+        for (let i = 0; i < count; i++) {
+          const entry = response.name()
+          if (!entry.name || /[\/\0]/.test(entry.name)) throw new Error('无效的远程文件名')
+          if (entry.name !== '.' && entry.name !== '..') entries.push(entry)
+        }
       }
+    } finally {
+      await this.request(FX.CLOSE, FX.STATUS, handle)
     }
-    await this.request(FX.CLOSE, FX.STATUS, handle)
     return { path: resolved, entries }
   }
 

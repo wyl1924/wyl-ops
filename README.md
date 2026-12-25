@@ -21,7 +21,7 @@ WYL Ops v1.0.0 提供 macOS、Windows、Android、iOS 和 HarmonyOS NEXT 客户�
 | Windows 10 / 11，64 位 Intel 或 AMD | [Windows 安装程序](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-windows-x64.exe) | 双击 EXE，按提示选择安装目录。连接 SSH 需要系统的 OpenSSH 客户端 |
 | Mac，Apple 芯片（M 系列） | [Mac 版 DMG](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-mac-arm64.dmg) | macOS 13 及以上。打开 DMG，把 WYL Ops 拖进「应用程序」 |
 | Mac，Intel 处理器 | [Intel Mac 版 DMG](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-mac-x64.dmg) | macOS 13 及以上。打开 DMG，把 WYL Ops 拖进「应用程序」 |
-| Android 8.0 及以上 | [安卓版 APK](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-android.apk) | 打开 APK 安装（`versionCode 4`）。如果提示更新 Android System WebView，请先更新 |
+| Android 8.0 及以上 | [安卓版 APK](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-android.apk) | 打开 APK 安装（`versionCode 5`）。如果提示更新 Android System WebView，请先更新 |
 | iOS 16 及以上 | [未签名 IPA](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-ios-unsigned.ipa) · [Xcode 归档](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-ios.xcarchive.zip) | 真机使用前需配置签名和描述文件。归档供开发者在 Xcode 中导出 |
 | iOS 模拟器 | [ARM64 模拟器包](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-ios-simulator-arm64.zip) | 在 Apple 芯片 Mac 上解压，将应用拖进已启动的 iOS 模拟器 |
 | 鸿蒙 HarmonyOS NEXT（API 12） | [未签名发布 HAP](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-harmonyos-release-unsigned.hap) · [未签名模拟器调试 HAP](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-harmonyos-simulator-debug-unsigned.hap) | 在 DevEco Studio 中配置签名后安装到真机。调试包供模拟器使用 |
@@ -42,7 +42,7 @@ Mac 版仅做了本地签名，未经 Apple 公证。Windows 版没有代码签�
 | iOS | SSH 密码或 Ed25519 私钥认证、SFTP、Telnet、TCP、DNS、HTTP 和 TLS 诊断 | 暂无 RDP、VNC、SSH 隧道、通用串口和本机 ICMP Ping |
 | HarmonyOS NEXT | 原生 libssh2、SFTP、Telnet、TCP、DNS、HTTP 和 TLS 诊断 | 暂无 RDP、VNC、SSH 隧道、通用串口和本机 ICMP Ping |
 
-手机端显示的是所选 Linux 主机的温度。测试连通性时，iOS 和鸿蒙用户可以改测 TCP 端口，或从已连接的 Linux 主机发起 Ping。手机端支持 SFTP 单文件上传和下载。SCP、双栏、四窗格、在线编辑、断点续传和跨主机中转仅限桌面端。
+手机端显示的是所选 Linux 主机的温度。测试连通性时，iOS 和鸿蒙用户可以改测 TCP 端口，或从已连接的 Linux 主机发起 Ping。五个平台都能用 SFTP 上传、下载和跨主机中转文件夹。桌面端支持双栏和四窗格拖放、文件内断点续传、SCP 和在线编辑。手机端在文件之间暂停和续传，部分鸿蒙设备通过 ZIP 导入导出目录。
 
 ## 这台 Mac 的终端与监控
 
@@ -68,7 +68,7 @@ WYL Ops 不记录本机终端输入，Shell 自身的历史设置仍然生效。
 | [Mac 本机终端](#这台-mac-的终端与监控) | 当前账户登录 Shell、交互式终端、窗口尺寸同步和本机实时看板。无需 SSH |
 | SSH 终端 | 多标签、上下或左右分屏、专注模式、心跳保活和断线重连。在多台主机上执行同一条命令前需确认 |
 | 命令与录制 | 31 条内置命令笔记、自定义参数、命令补全、历史记录、宏、终端录制和只读回放 |
-| 文件传输 | SFTP 和 SCP、双栏和四窗格、拖放、并发传输、SFTP 断点续传、通过本机在两台服务器之间传文件、SHA-256 校验 |
+| 文件传输 | SFTP 和 SCP、双栏和四窗格、拖放、并发传输、SFTP 断点续传、通过本机在两台服务器之间传文件或整个文件夹、SHA-256 校验 |
 | 远程编辑 | 支持多种文件编码、语法高亮、逐行对比和文件预览。保存时检查远端文件是否已被修改 |
 | [设备温度](#设备温度) | 显示当前摄氏温度、传感器来源和趋势。支持 Mac 本机与各平台连接的 Linux 主机 |
 | 监控与告警 | 查看 CPU、负载、内存、各挂载点容量、磁盘 I/O 和网卡流量。可设置告警阈值、持续时间和恢复条件 |
@@ -163,7 +163,9 @@ HTTP 检测分别记录 DNS 解析、TCP 连接、TLS 握手、收到首字节�
 
 ## 文件传输
 
-桌面版左栏是本机目录，右栏是远程目录。需要同时打开多个目录时，点「2×2 网格」切换到四窗格。SFTP 传输中断后，可以在队列中续传。
+点「选择文件夹上传」，或选中服务器上的文件夹点「下载」，即可保留目录结构和空目录。遇到同名文件夹时，可以自动改名，也可以合并并跳过或覆盖同名文件。合并会保留目标目录中独有的文件。
+
+桌面版可以把整个文件夹拖到另一栏。点「2×2 网格」打开四窗格，在两台已连接的主机之间拖放文件夹即可中转。手机上选中远端文件夹后点「中转文件夹」，再指定目标主机和父目录。队列展示总进度、速率、预计剩余时间及跳过项数。
 
 ![SFTP 和 SCP 文件管理工具栏](screenshots/files.png)
 
@@ -263,6 +265,7 @@ npm run desktop
 | --- | --- |
 | 类型检查 | `npm run typecheck` |
 | 运行本地测试 | `npm test` |
+| 测试 SFTP 导航、拖放、文件夹续传和中转 | `npm run test:sftp-navigation` |
 | 构建后执行 Electron 界面检查 | `./node_modules/.bin/electron scripts/verify-ui.mjs` |
 | 运行 Linux 集成测试，需要本机 Docker 和测试镜像 | `npm run test:linux` |
 | 实测 Mac 本机终端与监控 | `npm run test:mac-local` |

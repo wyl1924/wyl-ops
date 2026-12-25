@@ -218,7 +218,7 @@ export function App() {
   const rememberSftpDirectory = useCallback((session: SessionTab, path: string) => {
     const { profileId, tabId } = session
     if (profileId) setSftpDirs(prev => prev[profileId] === path ? prev : { ...prev, [profileId]: path })
-    // The file view unmounts when switching tabs. Restore only a successfully listed directory.
+    // Restore only a successfully listed directory.
     setTabs(prev => {
       const files = prev.find(t => t.kind === 'files')
       if (!files || (files.boundSessionTabId === tabId && files.initialRemotePath === path)) return prev
@@ -272,6 +272,7 @@ export function App() {
   const tabsRef = useRef<SessionTab[]>(tabs)
   tabsRef.current = tabs
   const activeTab = tabs.find(t => t.tabId === activeTabId) || null
+  const filesTab = tabs.find(tab => tab.kind === 'files')
   const canOpenLocal = storeLoaded && bridge.isDesktop && appInfo?.platform === 'darwin' && !store.preferences.demoMode
   const localTab = tabs.find(t => t.protocol === 'local')
   const localRuntimeId = localTab?.runtimeId
@@ -2111,13 +2112,14 @@ export function App() {
             />
           )}
 
-          {/* SFTP View (F02) */}
-          {activeTab?.kind === 'files' && (
+          {/* Keep the queue and its progress subscription alive across tab switches. */}
+          {filesTab && (
             <SftpView
+              visible={activeTab === filesTab}
               sessionTabs={tabs}
               profiles={store.profiles}
-              initialSessionTabId={activeTab.boundSessionTabId}
-              initialRemotePath={activeTab.initialRemotePath}
+              initialSessionTabId={filesTab.boundSessionTabId}
+              initialRemotePath={filesTab.initialRemotePath}
               isMobile={isMobile}
               demoMode={store.preferences.demoMode}
               onRemotePathChange={rememberSftpDirectory}

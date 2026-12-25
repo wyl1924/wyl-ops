@@ -27,6 +27,7 @@ interface WylSsh {
   write(sessionId: string, data: string): void;
   resize(sessionId: string, cols: number, rows: number): void;
   exec(sessionId: string, command: string, timeoutMs: number): ExecResult;
+  checkZip(path: string): void;
   sftpList(sessionId: string, path: string): SftpListing;
   sftpMkdir(sessionId: string, path: string): void;
   sftpRename(sessionId: string, from: string, to: string): void;

@@ -1,3 +1,4 @@
+import { MobileDirectories, type FolderRequest } from './mobileDirectory.ts'
 import type { Metrics } from '../core/monitor.ts'
 import type {
   DiagDnsResult,
@@ -23,6 +24,11 @@ export interface BridgeEvent {
   taskId?: string
   done?: number
   total?: number
+  phase?: 'scan' | 'transfer'
+  filesDone?: number
+  filesTotal?: number
+  skipped?: number
+  currentFile?: string
   id?: string
   reason?: string
   frame?: { width: number; height: number; rects: Array<{ encoding: 'raw' | 'copy'; x: number; y: number; w: number; h: number; data?: string; srcX?: number; srcY?: number }> }
@@ -106,6 +112,7 @@ function stripSecrets(value: unknown): unknown {
 }
 
 class PlatformBridge {
+  private folders = new MobileDirectories()
   private listeners = new Set<(ev: BridgeEvent) => void>()
   private mobilePending = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>()
   private mobileSeq = 0
@@ -501,11 +508,32 @@ class PlatformBridge {
     })
   }
 
+  pickTransferDirectory(write: boolean) {
+    return this.invoke<{ path: string; name: string } | null>('pickTransferDirectory', { write })
+  }
+
+  async releaseTransferDirectory(root: string) {
+    if (this.isMobileNative) await this.invoke('directoryRelease', { root }).catch(() => {})
+  }
+
+  transferDirectory(params: FolderRequest) {
+    if (this.isMobileNative) {
+      return this.folders.run(params, this.invoke.bind(this), progress => {
+        for (const listener of this.listeners) listener({ event: 'transfer-progress', taskId: params.taskId, ...progress })
+      })
+    }
+    return this.invoke<{ path: string; bytes: number; filesDone: number; filesTotal: number; skipped: number }>(
+      'transferDirectory', { ...params },
+    )
+  }
+
   transferPause(taskId: string) {
+    if (this.isMobileNative) return Promise.resolve({ paused: this.folders.stop(taskId, 'pause') })
     return this.invoke<{ paused: boolean }>('transferPause', { taskId })
   }
 
   transferCancel(taskId: string) {
+    if (this.isMobileNative) return Promise.resolve({ cancelled: this.folders.stop(taskId, 'cancel') })
     return this.invoke<{ cancelled: boolean }>('transferCancel', { taskId })
   }
 

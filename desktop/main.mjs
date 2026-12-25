@@ -28,6 +28,7 @@ import { createLocalRdpProxyServer, probeRdpCertificate } from './rdp-proxy.mjs'
 import { connectSerial, listLocalSerialDevices } from './serial.mjs'
 import { listSshfsMounts, mountSshfs, unmountAllAppSshfs, unmountSshfs, validateMountPoint } from './sshfs.mjs'
 import { connectTelnet } from './telnet.mjs'
+import { runDirectoryTask } from './transport/directory-task.mjs'
 import { connect as connectSsh } from './transport/index.mjs'
 import { createSecretVault } from './vault.mjs'
 import { connectVnc, launchRdpSession } from './vnc.mjs'
@@ -723,6 +724,21 @@ async function handleInvoke(method, params = {}) {
             sendEvent({ event: 'transfer-progress', taskId, session: params.session, done, total })
           },
         })
+      } finally {
+        activeTransfers.delete(taskId)
+      }
+    }
+
+    case 'transferDirectory': {
+      const taskId = params.taskId
+      if (!taskId || typeof taskId !== 'string' || activeTransfers.has(taskId)) {
+        throw new Error('无效或正在使用的文件夹传输任务编号')
+      }
+      const controller = new AbortController()
+      activeTransfers.set(taskId, controller)
+      try {
+        return await runDirectoryTask(sessions, params, path.join(dataDir(), 'transfers'), controller.signal,
+          progress => sendEvent({ event: 'transfer-progress', taskId, ...progress }))
       } finally {
         activeTransfers.delete(taskId)
       }

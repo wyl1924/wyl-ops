@@ -789,22 +789,26 @@ export interface WorkspacePreset {
 // R10/R37/R38 Persistent Transfer Queue Item
 export interface TransferQueueItem {
   id: string
-  direction: 'upload' | 'download' | 'relay'
+  direction: 'upload' | 'download' | 'relay' | 'copy'
   protocol: 'sftp' | 'scp'
-  sessionTabId: string
+  sourceSessionTabId?: string
   targetSessionTabId?: string
   hostName: string
   fileName: string
+  isDirectory: boolean
+  phase?: 'scan' | 'transfer'
+  filesDone: number
+  filesTotal: number
+  skipped: number
+  currentFile?: string
   sourcePath: string
   targetPath: string
-  conflict: 'error' | 'overwrite' | 'rename' | 'resume'
-  status: 'queued' | 'running' | 'paused' | 'done' | 'failed' | 'cancelled'
+  conflict: 'error' | 'skip' | 'overwrite' | 'rename' | 'resume'
+  status: 'queued' | 'running' | 'stopping' | 'conflict' | 'paused' | 'done' | 'failed' | 'cancelled'
   totalBytes: number
   doneBytes: number
   baseBytes: number
   startedAtMs: number
-  pausedAtMs: number | null
-  pausedTotalMs: number
   speedBps: number
   etaSec: number | null
   sha256: string

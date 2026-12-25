@@ -21,7 +21,7 @@ Choose the v1.0.0 package for your device. The client has a Simplified Chinese i
 | Windows 10 or 11, Intel or AMD x64 | [Windows EXE](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-windows-x64.exe) | Run the installer and choose an installation folder. SSH requires Windows OpenSSH Client. |
 | Apple silicon Mac, macOS 13 or later | [Apple silicon DMG](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-mac-arm64.dmg) | Open the disk image and drag WYL Ops into Applications. |
 | Intel Mac, macOS 13 or later | [Intel DMG](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-mac-x64.dmg) | Open the disk image and drag WYL Ops into Applications. |
-| Android 8.0 or later | [Android APK](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-android.apk) | Open the APK (`versionCode 4`) on your phone. Update Android System WebView if prompted. |
+| Android 8.0 or later | [Android APK](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-android.apk) | Open the APK (`versionCode 5`) on your phone. Update Android System WebView if prompted. |
 | iOS 16 or later | [Unsigned IPA](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-ios-unsigned.ipa) · [Xcode archive](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-ios.xcarchive.zip) | Configure signing and provisioning before installing on an iPhone. Developers can export the archive in Xcode. |
 | iOS Simulator | [ARM64 simulator app](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-ios-simulator-arm64.zip) | On an Apple silicon Mac, unzip the app and drag it onto a running simulator. |
 | HarmonyOS NEXT (API 12) | [Unsigned release HAP](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-harmonyos-release-unsigned.hap) · [Unsigned simulator debug HAP](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-harmonyos-simulator-debug-unsigned.hap) | Configure signing in DevEco Studio before installing on a physical device. Use the debug package for the simulator. |
@@ -42,7 +42,7 @@ The Mac builds have ad hoc signatures and have not been notarized by Apple. The 
 | iOS | SSH with password or Ed25519 authentication, SFTP, Telnet, TCP, DNS, HTTP and TLS diagnostics | RDP, VNC, SSH tunnels, general serial access and local ICMP ping are unavailable. |
 | HarmonyOS NEXT | Native libssh2, SFTP, Telnet, TCP, DNS, HTTP and TLS diagnostics | RDP, VNC, SSH tunnels, general serial access and local ICMP ping are unavailable. |
 
-Mobile clients show the temperature of the selected Linux host. For connectivity checks on iOS and HarmonyOS, test a TCP port or run ping from a connected Linux host. Mobile clients support single-file SFTP uploads and downloads. SCP, split panes in the file browser, remote editing, resumable transfers and relays between hosts require the desktop client.
+Mobile clients show the temperature of the selected Linux host. For connectivity checks on iOS and HarmonyOS, test a TCP port or run ping from a connected Linux host. All five clients can upload, download and relay folders over SFTP. Desktop clients support split panes, SCP, remote editing and byte-level resume. Mobile clients resume folder jobs between files. HarmonyOS devices without a folder picker import and export folders as ZIP archives.
 
 ## Local terminal and monitoring on Mac
 
@@ -68,7 +68,7 @@ This list covers the full product. See [platform support](#platform-support) for
 | [Local Mac terminal](#local-terminal-and-monitoring-on-mac) | Open an interactive login shell as the current user, resize it and monitor the Mac without SSH. |
 | SSH terminal | Open tabs, split panes vertically or horizontally, use focus mode and set up keepalives and reconnection attempts. Running a command on multiple hosts requires confirmation. |
 | Commands and recording | Search 31 built-in command notes, define commands with parameters, use completion, history and macros, and record or replay terminal output. |
-| File transfers | Use SFTP or SCP in two or four panes. Drag files, set the number of concurrent transfers, resume SFTP transfers, copy between servers via the client and verify SHA-256 checksums. |
+| File transfers | Use SFTP or SCP in two or four panes. Drag files and folders, set the number of concurrent transfers, resume SFTP transfers, copy between servers via the client and verify SHA-256 checksums. |
 | Remote editing | Preview files, choose a text encoding, highlight syntax and compare changes line by line. The editor checks for remote changes before saving. |
 | [Device temperature](#device-temperature) | Track the current temperature in °C, its sensor source and recent readings on a local Mac or a Linux host reached over SSH from any client. |
 | Monitoring and alerts | Track CPU, load, memory, filesystem usage, disk I/O and traffic by interface. Set alert thresholds, durations and recovery conditions. |
@@ -163,7 +163,9 @@ The tunnel manager lists active forwards, port conflicts and jump hosts. New tun
 
 ## File transfers
 
-On desktop, local files appear on the left and remote files on the right. Select the 2×2 grid to browse four directories at once. You can resume interrupted SFTP transfers from the queue.
+Choose **选择文件夹上传** to upload a folder, or select a remote folder and choose **下载** to download it. Empty folders and subdirectories are preserved. You can rename the incoming folder or merge it while skipping or replacing matching files. Merging keeps unrelated destination files.
+
+On desktop, drag folders between panes. Use the 2×2 grid to relay a folder between connected hosts. On mobile, select a remote folder, choose **中转文件夹**, then specify the target host and parent directory. The queue shows overall progress, speed, estimated time remaining and skipped entries.
 
 ![SFTP and SCP file browser controls](screenshots/files.png)
 
@@ -263,6 +265,7 @@ Run these commands from the project root. Run `npm ci` before your first build.
 | --- | --- |
 | Check types | `npm run typecheck` |
 | Run local tests | `npm test` |
+| Test SFTP navigation, drag and drop, folder resume and relay | `npm run test:sftp-navigation` |
 | Check the Electron UI after building | `./node_modules/.bin/electron scripts/verify-ui.mjs` |
 | Run Linux integration tests with Docker and the test images | `npm run test:linux` |
 | Test the Mac terminal and dashboard in Electron | `npm run test:mac-local` |

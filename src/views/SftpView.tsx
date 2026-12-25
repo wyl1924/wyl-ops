@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type DragEvent } from 'react'
 import {
   ArrowLeftRight,
   ArrowUp,
@@ -24,9 +24,9 @@ import {
   Upload,
   XCircle,
 } from 'lucide-react'
-import { computeEffectiveTransferMetrics } from '../core/advancedOps.ts'
-import { computeLineDiff, detectLanguage, isTransientTransferError, tokenizeCodeLine, type DiffLine } from '../core/editorTools.ts'
-import { formatBytes, formatRate, formatTimestamp, uid } from '../core/store.ts'
+import { directionLabel, progressPercent, useTransferQueue, type TransferInput } from './useTransferQueue.ts'
+import { computeLineDiff, detectLanguage, tokenizeCodeLine, type DiffLine } from '../core/editorTools.ts'
+import { formatBytes, formatRate, formatTimestamp } from '../core/store.ts'
 import type { HostProfile, SessionTab, TransferQueueItem } from '../core/types.ts'
 import { CopyButton, Modal, Notice, ProgressBar, Tag } from '../components/UiPrimitives.tsx'
 import { bridge, type FileEntry } from '../platform/bridge.ts'
@@ -38,9 +38,10 @@ interface Props {
   initialRemotePath?: string
   isMobile: boolean
   demoMode: boolean
+  visible: boolean
   onRemotePathChange?: (session: SessionTab, remotePath: string) => void
   onAddNotification: (tone: 'green' | 'blue' | 'amber' | 'red', title: string, detail: string) => void
-  onUpdateTask: (id: string, patch: { title: string; hostName: string; status: 'running' | 'done' | 'failed'; progress: number; detail: string }) => void
+  onUpdateTask: (id: string, patch: { title: string; hostName: string; status: 'running' | 'done' | 'failed' | 'cancelled' | 'unknown'; progress: number; detail: string }) => void
 }
 
 const ENCODING_OPTIONS = [
@@ -202,7 +203,50 @@ function useRemoteDirectory(
     }
   }, [runtimeId, demoMode])
 
-  return { path, input, setInput, entries, selected, setSelected, loading, load, refresh: () => load(path, true) }
+  // A host change renders before the effect above clears the previous listing.
+  // Never allow an entry or destination path from one session to act on another.
+  const listed = demoMode || (!!runtimeId && visible.current?.runtimeId === runtimeId)
+  return {
+    path, input, setInput, listed, entries: listed ? entries : [], selected: listed ? selected : null,
+    setSelected, loading, load, refresh: () => load(path, true),
+  }
+}
+
+type Pane = 'local' | 'localB' | 'remote' | 'peer'
+
+function useLocalDirectory(enabled: boolean, setError: (message: string) => void) {
+  const [path, setPath] = useState('')
+  const [input, setInput] = useState('')
+  const [sep, setSep] = useState('/')
+  const [entries, setEntries] = useState<FileEntry[]>([])
+  const [selected, setSelected] = useState<FileEntry | null>(null)
+  const request = useRef(0)
+  const displayed = useRef('')
+  const navigating = useRef(false)
+  const load = useCallback(async (target?: string, refreshOnly = false) => {
+    if (!enabled || (refreshOnly && (navigating.current || target !== displayed.current))) return
+    const id = ++request.current
+    if (!refreshOnly) navigating.current = true
+    try {
+      const res = await bridge.localList(target || undefined)
+      if (request.current !== id) return
+      displayed.current = res.path
+      setPath(res.path)
+      setSep(res.separator || '/')
+      setEntries(res.entries)
+      setSelected(null)
+      if (!refreshOnly) setInput(res.path)
+    } catch (err) {
+      if (request.current === id) setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      if (request.current === id) navigating.current = false
+    }
+  }, [enabled, setError])
+  useEffect(() => {
+    if (enabled) void load(displayed.current)
+    return () => { request.current++ }
+  }, [load, enabled])
+  return { path, input, setInput, entries, selected, setSelected, sep, load, refresh: () => load(path, true) }
 }
 
 export function SftpView({
@@ -212,13 +256,20 @@ export function SftpView({
   initialRemotePath,
   isMobile,
   demoMode,
+  visible,
   onRemotePathChange,
   onAddNotification,
   onUpdateTask,
 }: Props) {
   const sshSessions = sessionTabs.filter(t => t.kind === 'session' && t.protocol === 'ssh' && t.status === 'connected')
   const [selectedSessionId, setSelectedSessionId] = useState<string>(initialSessionTabId || sshSessions[0]?.tabId || '')
-  const activeSession = sshSessions.find(s => s.tabId === selectedSessionId) || sshSessions[0] || null
+  const [boundSessionId, setBoundSessionId] = useState(initialSessionTabId)
+  const currentId = initialSessionTabId !== boundSessionId ? initialSessionTabId : selectedSessionId
+  const activeSession = sshSessions.find(s => s.tabId === currentId) || sshSessions[0] || null
+  useEffect(() => {
+    setBoundSessionId(initialSessionTabId)
+    if (initialSessionTabId) setSelectedSessionId(initialSessionTabId)
+  }, [initialSessionTabId])
   const activeProfile = profiles.find(p => p.id === activeSession?.profileId)
 
   // R08 / R09: Dual-pane OR 2x2 four-pane workspace + Local-to-Local drag
@@ -233,67 +284,60 @@ export function SftpView({
   const [protocol, setProtocol] = useState<'sftp' | 'scp'>('sftp')
   const [maxConcurrent, setMaxConcurrent] = useState<number>(2)
 
-  const [localPath, setLocalPath] = useState('')
-  const [localSep, setLocalSep] = useState('/')
-  const [localEntries, setLocalEntries] = useState<FileEntry[]>([])
-  const [localSelected, setLocalSelected] = useState<FileEntry | null>(null)
-
-  // Second local pane (for 2x2 grid & R09 Local-to-Local drag-and-drop)
-  const [localPathB, setLocalPathB] = useState('')
-  const [localEntriesB, setLocalEntriesB] = useState<FileEntry[]>([])
-  const [localSelectedB, setLocalSelectedB] = useState<FileEntry | null>(null)
-  const [localTransferModal, setLocalTransferModal] = useState<{
-    fileName: string
-    fromPath: string
-    toDir: string
-  } | null>(null)
-
   const [error, setError] = useState('')
+  const desktop = !isMobile && bridge.isDesktop
+  const mobile = bridge.isMobileNative
+  const foldersEnabled = desktop || mobile
+  const {
+    path: localPath, input: localInput, setInput: setLocalInput, entries: localEntries, sep: localSep,
+    selected: localSelected, setSelected: setLocalSelected, load: loadLocal, refresh: refreshLocal,
+  } = useLocalDirectory(visible && desktop, setError)
+  const {
+    path: localPathB, input: localInputB, setInput: setLocalInputB, entries: localEntriesB,
+    selected: localSelectedB, setSelected: setLocalSelectedB, load: loadLocalB, refresh: refreshLocalB,
+  } = useLocalDirectory(visible && desktop, setError)
+  const [localTransferModal, setLocalTransferModal] = useState<TransferInput | null>(null)
+
   const initialPath = !initialSessionTabId || initialSessionTabId === activeSession?.tabId ? initialRemotePath : undefined
   const {
     path: remotePath, input: remoteInput, setInput: setRemoteInput, entries: remoteEntries,
-    selected: remoteSelected, setSelected: setRemoteSelected, load: loadRemote, refresh: refreshRemote, loading,
-  } = useRemoteDirectory(activeSession, initialPath || (demoMode ? '/srv/platform-api' : '.'), setError, demoMode, onRemotePathChange)
+    selected: remoteSelected, setSelected: setRemoteSelected, load: loadRemote, refresh: refreshRemote, loading, listed: remoteListed,
+  } = useRemoteDirectory(visible ? activeSession : null, initialPath || (demoMode ? '/srv/platform-api' : '.'), setError, demoMode, onRemotePathChange)
   const showPeer = leftPaneMode === 'peer' || layoutMode === 'grid2x2'
   const {
     path: peerPath, input: peerInput, setInput: setPeerInput, entries: peerEntries,
     selected: peerSelected, setSelected: setPeerSelected, load: loadPeer, refresh: refreshPeer,
-  } = useRemoteDirectory(showPeer && !demoMode ? peerSession : null, '.', setError)
+    loading: peerLoading, listed: peerListed,
+  } = useRemoteDirectory(visible && showPeer && !demoMode ? peerSession : null, '.', setError)
 
-  const [dragOverSide, setDragOverSide] = useState<'left' | 'right' | 'localB' | 'peerB' | null>(null)
+  const [dragOverSide, setDragOverSide] = useState<Pane | null>(null)
+  const dragging = useRef<{ side: Pane; entry: FileEntry } | null>(null)
 
-  // R10/R37/R38/R39 Transfer Queue + Auto-Retry Timers
-  const [queue, setQueue] = useState<TransferQueueItem[]>([])
-  const queueRef = useRef(queue)
-  queueRef.current = queue
-  const startingIdsRef = useRef<Set<string>>(new Set())
-  const retryTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
+  function refreshTarget(item: TransferQueueItem) {
+    if (!item.targetSessionTabId) {
+      if (joinLocal(localPath, item.fileName, localSep) === item.targetPath) void refreshLocal()
+      if (joinLocal(localPathB, item.fileName, localSep) === item.targetPath) void refreshLocalB()
+    } else if (item.targetSessionTabId === activeSession?.tabId && joinPosix(remotePath, item.fileName) === item.targetPath) {
+      void refreshRemote()
+    } else if (item.targetSessionTabId === peerSession?.tabId && joinPosix(peerPath, item.fileName) === item.targetPath) {
+      void refreshPeer()
+    }
+  }
+
+  const { queue, enqueueTransfer, requeue, stop, conflictModal, clearFinished } = useTransferQueue({
+    sessions: sshSessions, maxConcurrent, protocol, refreshTarget, setError, onUpdateTask, onAddNotification,
+  })
 
   // Modals
   const [mkdirModal, setMkdirModal] = useState<{ side: 'local' | 'remote'; name: string } | null>(null)
   const [renameModal, setRenameModal] = useState<{ side: 'local' | 'remote'; entry: FileEntry; toName: string } | null>(null)
   const [deleteModal, setDeleteModal] = useState<{ side: 'local' | 'remote'; entry: FileEntry; fullPath: string } | null>(null)
-  const [conflictModal, setConflictModal] = useState<{
-    direction: 'upload' | 'download' | 'relay'
-    localFile: string
-    remoteFile: string
-    fileName: string
-    sourceSessionId?: string
-    targetSessionId?: string
-  } | null>(null)
-
-  // R09 Relay notice confirm modal
-  const [relayConfirm, setRelayConfirm] = useState<{
-    sourceSession: SessionTab
-    targetSession: SessionTab
-    sourcePath: string
-    targetPath: string
-    fileName: string
-    size: number
-  } | null>(null)
+  const [relayConfirm, setRelayConfirm] = useState<TransferInput | null>(null)
+  const [relayDirectory, setRelayDirectory] = useState('')
 
   // R13 Remote File Editor Modal (Syntax Highlight + Conflict Diff)
   const [editor, setEditor] = useState<{
+    runtimeId?: string
     path: string
     name: string
     encoding: string
@@ -325,76 +369,25 @@ export function SftpView({
     error?: string
   } | null>(null)
 
-  // Subscribe to native transfer progress events (R38 true effective speed/ETA)
+  // The queue outlives tab switches. Dialogs for individual file operations
+  // must never be applied to the replacement session.
   useEffect(() => {
-    return bridge.onEvent(ev => {
-      if (ev.event !== 'transfer-progress' || !ev.taskId) return
-      const now = Date.now()
-      setQueue(prev =>
-        prev.map(item => {
-          if (item.id !== ev.taskId) return item
-          const done = typeof ev.done === 'number' ? ev.done : item.doneBytes
-          const total = typeof ev.total === 'number' && ev.total > 0 ? ev.total : item.totalBytes
-          const metrics = computeEffectiveTransferMetrics({
-            startedAtMs: item.startedAtMs,
-            pausedTotalMs: item.pausedTotalMs,
-            nowMs: now,
-            baseBytes: item.baseBytes,
-            currentBytes: done,
-            totalBytes: total,
-          })
-          return {
-            ...item,
-            doneBytes: done,
-            totalBytes: total,
-            speedBps: metrics.speedBps,
-            etaSec: metrics.etaSec,
-          }
-        }),
-      )
-    })
-  }, [])
-
-  const loadLocal = useCallback(async (dir?: string) => {
-    if (isMobile || !bridge.isDesktop) return
-    try {
-      const res = await bridge.localList(dir || undefined)
-      setLocalPath(res.path)
-      setLocalSep(res.separator || '/')
-      setLocalEntries(res.entries)
-      setLocalSelected(null)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
-    }
-  }, [isMobile])
-
-  const loadLocalB = useCallback(async (dir?: string) => {
-    if (isMobile || !bridge.isDesktop) return
-    try {
-      const res = await bridge.localList(dir || undefined)
-      setLocalPathB(res.path)
-      setLocalEntriesB(res.entries)
-      setLocalSelectedB(null)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
-    }
-  }, [isMobile])
-
-  useEffect(() => {
-    void loadLocal()
-    void loadLocalB()
-    return () => {
-      for (const timer of retryTimersRef.current.values()) clearTimeout(timer)
-      retryTimersRef.current.clear()
-    }
-  }, [loadLocal, loadLocalB])
+    setMkdirModal(null)
+    setRenameModal(null)
+    setDeleteModal(null)
+    setPreview(null)
+    setRelayConfirm(null)
+    dragging.current = null
+    setDragOverSide(null)
+  }, [activeSession?.runtimeId])
 
   // Spacebar shortcut for R14 Quick Preview
   useEffect(() => {
+    if (!visible) return
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code !== 'Space') return
       const tag = (e.target as HTMLElement | null)?.tagName
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || editor || preview) return
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || editor || preview || document.querySelector('[role=dialog]')) return
       if (remoteSelected && remoteSelected.type === 'file') {
         e.preventDefault()
         void openQuickPreview('remote', remoteSelected)
@@ -407,263 +400,131 @@ export function SftpView({
     return () => window.removeEventListener('keydown', onKeyDown)
   })
 
-  async function executeQueuedTransfer(
-    item: TransferQueueItem,
-    conflictOverride?: 'error' | 'overwrite' | 'rename' | 'resume' | 'discard',
-    protocolOverride?: 'sftp' | 'scp',
-  ) {
-    const sess = sshSessions.find(s => s.tabId === item.sessionTabId)
-    if (!sess?.runtimeId) return
-    const useProto = protocolOverride || item.protocol
-    const useConflict = conflictOverride || item.conflict
-    const now = Date.now()
-    const resumedBase = useConflict === 'resume' ? item.doneBytes : 0
-    const addedPause = item.pausedAtMs ? now - item.pausedAtMs : 0
+  // Use the visible listing, never paths supplied by an external drag payload.
+  const panes = {
+    local: { path: localPath, entries: localEntries, session: null, ready: !!localPath },
+    localB: { path: localPathB, entries: localEntriesB, session: null, ready: !!localPathB },
+    remote: { path: remotePath, entries: remoteEntries, session: activeSession, ready: !!activeSession?.runtimeId && remoteListed && !loading },
+    peer: { path: peerPath, entries: peerEntries, session: peerSession, ready: !!peerSession?.runtimeId && peerListed && !peerLoading },
+  }
+  function canTransfer(entry: FileEntry | null) {
+    return !demoMode && !!entry && (entry.type === 'file' || (foldersEnabled && entry.type === 'dir'))
+  }
 
-    setQueue(prev =>
-      prev.map(q =>
-        q.id === item.id
-          ? {
-              ...q,
-              protocol: useProto,
-              status: 'running',
-              error: '',
-              pausedAtMs: null,
-              pausedTotalMs: q.pausedTotalMs + addedPause,
-              baseBytes: resumedBase,
-              startedAtMs: q.startedAtMs || now,
-            }
-          : q,
-      ),
-    )
+  function transferEntry(from: Pane, to: Pane, entry: FileEntry | null) {
+    if (!desktop || !entry || !canTransfer(entry) || from === to) return
+    const src = panes[from]
+    const dst = panes[to]
+    if (!src.ready || !dst.ready || !src.entries.includes(entry)) return
+    const { name } = entry
+    if (!dst.session && localSep === '\\' && /[\\:*?"<>|]|[. ]$/.test(name)) {
+      setError(`无法在 Windows 保存此名称，请先重命名：${name}`)
+      return
+    }
+    const input: TransferInput = {
+      sourceSession: src.session ?? undefined,
+      targetSession: dst.session ?? undefined,
+      sourcePath: src.session ? joinPosix(src.path, name) : joinLocal(src.path, name, localSep),
+      targetPath: dst.session ? joinPosix(dst.path, name) : joinLocal(dst.path, name, localSep),
+      entry,
+    }
+    if (src.session && dst.session) setRelayConfirm(input)
+    else if (!src.session && !dst.session) setLocalTransferModal(input)
+    else enqueueTransfer(input)
+  }
 
-    onUpdateTask(item.id, {
-      title: `${item.direction === 'upload' ? '上传' : item.direction === 'download' ? '下载' : '中转'} ${item.fileName}`,
-      hostName: item.hostName,
-      status: 'running',
-      progress: item.totalBytes > 0 ? Math.round((item.doneBytes / item.totalBytes) * 100) : 10,
-      detail: `${useProto.toUpperCase()} · ${item.targetPath}`,
-    })
-
-    try {
-      let res: { path?: string; bytes?: number; sha256?: string } | undefined
-      if (item.direction === 'upload') {
-        res = await bridge.sftpUpload(sess.runtimeId, item.sourcePath, item.targetPath, useConflict, item.id, useProto)
-        await refreshRemote()
-      } else if (item.direction === 'download') {
-        res = await bridge.sftpDownload(sess.runtimeId, item.sourcePath, item.targetPath, useConflict, item.id, useProto)
-        await loadLocal(localPath)
-        if (layoutMode === 'grid2x2') await loadLocalB(localPathB)
-      } else if (item.direction === 'relay') {
-        const targetSess = sshSessions.find(s => s.tabId === item.targetSessionTabId)
-        if (!targetSess?.runtimeId) throw new Error('目标远端会话已断开')
-        res = await bridge.transferRelay({
-          sourceSession: sess.runtimeId,
-          sourceRemotePath: item.sourcePath,
-          targetSession: targetSess.runtimeId,
-          targetRemotePath: item.targetPath,
-          conflict: useConflict === 'overwrite' || useConflict === 'rename' ? useConflict : 'error',
-          taskId: item.id,
-        })
-        await refreshRemote()
-        await refreshPeer()
-      }
-      startingIdsRef.current.delete(item.id)
-      setQueue(prev =>
-        prev.map(q =>
-          q.id === item.id
-            ? {
-                ...q,
-                status: 'done',
-                doneBytes: res?.bytes ?? q.totalBytes,
-                totalBytes: res?.bytes ?? q.totalBytes,
-                sha256: res?.sha256 || '',
-                etaSec: 0,
-              }
-            : q,
-        ),
-      )
-      onUpdateTask(item.id, {
-        title: `${item.direction === 'upload' ? '上传' : item.direction === 'download' ? '下载' : '中转'} ${item.fileName}`,
-        hostName: item.hostName,
-        status: 'done',
-        progress: 100,
-        detail: `${res?.path || item.targetPath}${res?.sha256 ? ` · SHA-256 ${res.sha256.slice(0, 12)}…` : ''}`,
-      })
-      onAddNotification('green', `${useProto.toUpperCase()} 传输完成`, `${item.fileName} 已完成校验并落盘`)
-    } catch (err) {
-      startingIdsRef.current.delete(item.id)
-      const msg = err instanceof Error ? err.message : String(err)
-      const latest = queueRef.current.find(q => q.id === item.id)
-      if (latest?.status === 'paused' || latest?.status === 'cancelled') return
-
-      if (/目标文件已存在|已存在/.test(msg) && useConflict === 'error') {
-        setQueue(prev => prev.filter(q => q.id !== item.id))
-        setConflictModal({
-          direction: item.direction,
-          localFile: item.direction === 'upload' ? item.sourcePath : item.targetPath,
-          remoteFile: item.direction === 'upload' ? item.targetPath : item.sourcePath,
-          fileName: item.fileName,
-          sourceSessionId: item.sessionTabId,
-          targetSessionId: item.targetSessionTabId,
-        })
-        return
-      }
-      const isIntegrity = /校验|SHA-256|mismatch|损坏/i.test(msg)
-      const nextRetries = (latest?.retries ?? item.retries) + 1
-      // R11: Bounded automatic retry (max 2 attempts) strictly for transient network errors;
-      // never retry auth, permission, conflict, or integrity errors.
-      if (!isIntegrity && isTransientTransferError(msg) && nextRetries <= 2) {
-        const delayMs = nextRetries * 2000
-        const retryMsg = `网络波动，将在 ${delayMs / 1000} 秒后自动尝试 SFTP 断点续传（第 ${nextRetries}/2 次）：${msg}`
-        setQueue(prev =>
-          prev.map(q => (q.id === item.id ? { ...q, status: 'paused', pausedAtMs: Date.now(), retries: nextRetries, error: retryMsg } : q)),
-        )
-        const timer = setTimeout(() => {
-          retryTimersRef.current.delete(item.id)
-          const cur = queueRef.current.find(q => q.id === item.id)
-          if (cur && cur.status === 'paused') {
-            void executeQueuedTransfer(cur, 'resume', 'sftp')
-          }
-        }, delayMs)
-        retryTimersRef.current.set(item.id, timer)
-        return
-      }
-
-      const displayErr = isIntegrity
-        ? `完整性校验未通过，原目标文件保持未被覆盖：${msg}`
-        : msg
-      setQueue(prev =>
-        prev.map(q => (q.id === item.id ? { ...q, status: 'failed', error: displayErr, retries: nextRetries } : q)),
-      )
-      onUpdateTask(item.id, {
-        title: `${item.direction === 'upload' ? '上传' : '下载'} ${item.fileName}`,
-        hostName: item.hostName,
-        status: 'failed',
-        progress: 0,
-        detail: displayErr,
-      })
-      setError(displayErr)
+  function dragProps(side: Pane, entry: FileEntry) {
+    return {
+      'data-type': entry.type,
+      draggable: desktop && canTransfer(entry),
+      onDragStart(e: DragEvent) {
+        if (!desktop || !canTransfer(entry)) return e.preventDefault()
+        dragging.current = { side, entry }
+        e.dataTransfer.effectAllowed = 'copyMove'
+        e.dataTransfer.setData('application/x-wyl-file', entry.name)
+      },
+      onDragEnd() {
+        dragging.current = null
+        setDragOverSide(null)
+      },
     }
   }
 
-  // R10 Concurrency Scheduler: dispatches queued transfers up to maxConcurrent automatically
-  useEffect(() => {
-    const runningCount = queue.filter(q => q.status === 'running').length
-    if (runningCount >= maxConcurrent) return
-    const pending = queue.filter(q => q.status === 'queued' && !startingIdsRef.current.has(q.id))
-    const slots = Math.min(maxConcurrent - runningCount, pending.length)
-    for (let i = 0; i < slots; i++) {
-      const nextItem = pending[pending.length - 1 - i] // FIFO order
-      if (!nextItem) continue
-      startingIdsRef.current.add(nextItem.id)
-      void executeQueuedTransfer(nextItem, nextItem.conflict)
+  function dropProps(side: Pane) {
+    return {
+      className: `sftp-pane ${dragOverSide === side ? 'drop-highlight' : ''}`,
+      onDragOver(e: DragEvent) {
+        e.preventDefault()
+        if (!dragging.current || dragging.current.side === side || !panes[side].ready) return
+        e.dataTransfer.dropEffect = 'copy'
+        setDragOverSide(side)
+      },
+      onDragLeave() { setDragOverSide(null) },
+      onDrop(e: DragEvent) {
+        e.preventDefault()
+        const src = dragging.current
+        dragging.current = null
+        setDragOverSide(null)
+        if (src) transferEntry(src.side, side, src.entry)
+      },
     }
-  })
-
-  function enqueueTransfer(
-    direction: 'upload' | 'download' | 'relay',
-    sourcePath: string,
-    targetPath: string,
-    fileName: string,
-    totalBytes: number,
-    conflict: 'error' | 'overwrite' | 'rename' = 'error',
-    sourceSess = activeSession,
-    targetSess?: SessionTab,
-  ) {
-    if (!sourceSess) return
-    const item: TransferQueueItem = {
-      id: uid('tr'),
-      direction,
-      protocol: direction === 'relay' ? 'sftp' : protocol,
-      sessionTabId: sourceSess.tabId,
-      targetSessionTabId: targetSess?.tabId,
-      hostName: direction === 'relay' ? `${sourceSess.title} → ${targetSess?.title || ''}` : sourceSess.title,
-      fileName,
-      sourcePath,
-      targetPath,
-      conflict,
-      status: 'queued',
-      totalBytes,
-      doneBytes: 0,
-      baseBytes: 0,
-      startedAtMs: Date.now(),
-      pausedAtMs: null,
-      pausedTotalMs: 0,
-      speedBps: 0,
-      etaSec: null,
-      sha256: '',
-      error: '',
-      retries: 0,
-    }
-    setQueue(prev => [item, ...prev.slice(0, 29)])
-  }
-
-  async function pauseQueueItem(item: TransferQueueItem) {
-    const t = retryTimersRef.current.get(item.id)
-    if (t) { clearTimeout(t); retryTimersRef.current.delete(item.id) }
-    startingIdsRef.current.delete(item.id)
-    setQueue(prev => prev.map(q => (q.id === item.id ? { ...q, status: 'paused', pausedAtMs: Date.now() } : q)))
-    await bridge.transferPause(item.id).catch(() => {})
-  }
-
-  async function cancelQueueItem(item: TransferQueueItem) {
-    const t = retryTimersRef.current.get(item.id)
-    if (t) { clearTimeout(t); retryTimersRef.current.delete(item.id) }
-    startingIdsRef.current.delete(item.id)
-    setQueue(prev => prev.map(q => (q.id === item.id ? { ...q, status: 'cancelled' } : q)))
-    await bridge.transferCancel(item.id).catch(() => {})
   }
 
   async function handleLocalDragAction(action: 'copy' | 'move') {
     if (!localTransferModal) return
-    const dest = joinLocal(localTransferModal.toDir, localTransferModal.fileName, localSep)
+    const { sourcePath, targetPath, entry } = localTransferModal
+    setLocalTransferModal(null)
+    if (entry.type === 'dir') {
+      if (action === 'copy') enqueueTransfer(localTransferModal)
+      return
+    }
     setError('')
     try {
-      if (action === 'copy') await bridge.localCopy(localTransferModal.fromPath, dest, false)
-      else await bridge.localMove(localTransferModal.fromPath, dest, false)
-      setLocalTransferModal(null)
-      await Promise.all([loadLocal(localPath), loadLocalB(localPathB)])
-      onAddNotification('green', action === 'copy' ? '本机复制完成' : '本机移动完成', `${localTransferModal.fileName} → ${localTransferModal.toDir}`)
+      if (action === 'copy') await bridge.localCopy(sourcePath, targetPath, false)
+      else await bridge.localMove(sourcePath, targetPath, false)
+      await Promise.all([refreshLocal(), refreshLocalB()])
+      onAddNotification('green', action === 'copy' ? '本机复制完成' : '本机移动完成', targetPath)
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
-      setLocalTransferModal(null)
     }
   }
 
-  async function handlePickUpload() {
-    if (!activeSession?.runtimeId) return
+  async function handlePickUpload(directory = false) {
+    if (!activeSession?.runtimeId || !panes.remote.ready || demoMode || (directory && !foldersEnabled)) return
     try {
-      const picked = await bridge.pickFile({ title: '选择要上传到远端的本机文件', inspect: true })
+      const picked = directory
+        ? mobile ? await bridge.pickTransferDirectory(false) : await bridge.pickDirectory('选择要上传的本机文件夹')
+        : await bridge.pickFile({ title: '选择要上传到远端的本机文件', inspect: true })
       if (!picked?.path) return
-      const size = 'size' in picked ? picked.size : 0
-      enqueueTransfer('upload', picked.path, joinPosix(remotePath, picked.name), picked.name, size, 'error')
+      const name = 'name' in picked ? String(picked.name) : picked.path.split(localSep).pop()
+      if (!name || name === '.' || name === '..' || name.includes('/') || (localSep === '\\' && /^[A-Za-z]:$/.test(name))) throw new Error('请选择一个非根目录的文件夹')
+      const size = 'size' in picked ? Number(picked.size) : 0
+      enqueueTransfer({
+        targetSession: activeSession, sourcePath: picked.path, targetPath: joinPosix(remotePath, name),
+        entry: { name, type: directory ? 'dir' : 'file', size },
+      })
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     }
   }
 
   async function handleDownloadSelected() {
-    if (!remoteSelected || remoteSelected.type === 'dir' || !activeSession?.runtimeId) return
-    const rFile = joinPosix(remotePath, remoteSelected.name)
-    if (bridge.isMobileNative) {
-      enqueueTransfer('download', rFile, '', remoteSelected.name, remoteSelected.size, 'error')
-      return
+    if (!canTransfer(remoteSelected) || !remoteSelected || !activeSession?.runtimeId) return
+    if (desktop && localPath) return transferEntry('remote', 'local', remoteSelected)
+    try {
+      const { name, type } = remoteSelected
+      const input = { sourceSession: activeSession, sourcePath: joinPosix(remotePath, name), entry: remoteSelected }
+      if (type === 'dir') {
+        if (!mobile || !name || name === '.' || name === '..' || name.includes('/')) return
+        const picked = await bridge.pickTransferDirectory(true)
+        if (picked?.path) enqueueTransfer({ ...input, targetPath: joinPosix(picked.path, name) })
+      } else {
+        const targetPath = mobile ? '' : (await bridge.pickSavePath(name))?.path
+        if (targetPath !== undefined) enqueueTransfer({ ...input, targetPath }, targetPath ? 'overwrite' : 'error')
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
     }
-    const targetLocal = localPath ? joinLocal(localPath, remoteSelected.name, localSep) : ''
-    if (targetLocal) {
-      enqueueTransfer('download', rFile, targetLocal, remoteSelected.name, remoteSelected.size, 'error')
-    } else {
-      const save = await bridge.pickSavePath(remoteSelected.name)
-      if (save?.path) enqueueTransfer('download', rFile, save.path, remoteSelected.name, remoteSelected.size, 'overwrite')
-    }
-  }
-
-  function handleUploadSelectedLocal() {
-    if (!localSelected || localSelected.type === 'dir' || !activeSession?.runtimeId) return
-    const lFile = joinLocal(localPath, localSelected.name, localSep)
-    const rFile = joinPosix(remotePath, localSelected.name)
-    enqueueTransfer('upload', lFile, rFile, localSelected.name, localSelected.size, 'error')
   }
 
   // R13: Remote File Editor (with Syntax Highlight & Conflict Diff)
@@ -693,6 +554,7 @@ export function SftpView({
     try {
       const doc = await bridge.sftpReadDocument(activeSession!.runtimeId!, fullPath, 'text', encoding)
       setEditor({
+        runtimeId: activeSession!.runtimeId,
         path: fullPath,
         name: entry.name,
         encoding,
@@ -867,8 +729,12 @@ export function SftpView({
     }
   }
 
-  const activeQueueCount = useMemo(() => queue.filter(q => q.status === 'running' || q.status === 'paused').length, [queue])
+  const activeQueueCount = useMemo(() => queue.filter(q => ['running', 'queued', 'paused', 'stopping'].includes(q.status)).length, [queue])
+  const relayTarget = mobile && relayConfirm
+    ? joinPosix(relayDirectory.trim(), relayConfirm.entry.name)
+    : relayConfirm?.targetPath || ''
 
+  if (!visible) return null
   if (!activeSession && !demoMode) {
     return (
       <div className="work-scroll">
@@ -891,7 +757,9 @@ export function SftpView({
           <div className="page-hint">
             目标主机：<b>{activeSession?.title || 'web-01'}</b>
             {activeProfile && <span className="mono"> ({activeProfile.username}@{activeProfile.host})</span>}
-            · 拖拽传输、断点续传、多编码远端编辑（R13）与 Space 快速预览（R14）已启用
+            {desktop && ' · 可拖拽文件或整个文件夹，文件夹始终使用 SFTP'}
+            {mobile && ' · 可选择文件夹上传，或选中远端文件夹后下载或中转'}
+            {bridge.isHarmony && <div>系统无法直接选择文件夹时，可通过 ZIP 压缩包导入或导出文件夹。</div>}
           </div>
         </div>
         <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
@@ -907,11 +775,13 @@ export function SftpView({
               ))}
             </select>
           )}
-          <div className="row" style={{ gap: 4 }}>
-            <button type="button" className={`btn btn-sm ${protocol === 'sftp' ? 'btn-primary' : ''}`} onClick={() => setProtocol('sftp')}>SFTP</button>
-            <button type="button" className={`btn btn-sm ${protocol === 'scp' ? 'btn-primary' : ''}`} onClick={() => setProtocol('scp')}>SCP</button>
-          </div>
-          {!isMobile && bridge.isDesktop && (
+          {desktop && (
+            <div className="row" style={{ gap: 4 }}>
+              <button type="button" className={`btn btn-sm ${protocol === 'sftp' ? 'btn-primary' : ''}`} onClick={() => setProtocol('sftp')}>SFTP</button>
+              <button type="button" className={`btn btn-sm ${protocol === 'scp' ? 'btn-primary' : ''}`} onClick={() => setProtocol('scp')}>SCP</button>
+            </div>
+          )}
+          {desktop && (
             <div className="row" style={{ gap: 4 }}>
               <button type="button" className={`btn btn-sm ${layoutMode === 'dual' ? 'btn-primary' : ''}`} onClick={() => setLayoutMode('dual')}>
                 <Columns2 size={13} /> 双栏
@@ -921,9 +791,14 @@ export function SftpView({
               </button>
             </div>
           )}
-          <button type="button" className="btn btn-primary" disabled={demoMode} onClick={handlePickUpload}>
+          <button type="button" className="btn btn-primary" disabled={demoMode || !panes.remote.ready} onClick={() => void handlePickUpload()}>
             <Upload size={14} /> 选择文件上传
           </button>
+          {foldersEnabled && (
+            <button type="button" className="btn" disabled={demoMode || !panes.remote.ready} onClick={() => void handlePickUpload(true)}>
+              <Folder size={14} /> 选择文件夹上传
+            </button>
+          )}
           <button type="button" className="btn" disabled={loading || demoMode} onClick={() => loadRemote(remotePath)}>
             <RefreshCw size={14} /> 刷新
           </button>
@@ -935,32 +810,7 @@ export function SftpView({
       <div className={isMobile || !bridge.isDesktop ? 'stack' : layoutMode === 'grid2x2' ? 'sftp-dual sftp-grid4' : 'sftp-dual'}>
         {/* Desktop Left Pane: Local OR Peer Remote (R08/R09) */}
         {!isMobile && bridge.isDesktop && (
-          <div
-            className={`sftp-pane ${dragOverSide === 'left' ? 'drop-highlight' : ''}`}
-            onDragOver={e => { e.preventDefault(); setDragOverSide('left') }}
-            onDragLeave={() => setDragOverSide(null)}
-            onDrop={e => {
-              e.preventDefault()
-              setDragOverSide(null)
-              const payload = e.dataTransfer.getData('application/x-wyl-file')
-              if (!payload) return
-              const src = JSON.parse(payload) as { side: 'local' | 'localB' | 'remote' | 'peer'; name: string; fullPath: string; size: number }
-              if (src.side === 'localB' && leftPaneMode === 'local' && localPath) {
-                setLocalTransferModal({ fileName: src.name, fromPath: src.fullPath, toDir: localPath })
-              } else if (src.side === 'remote' && leftPaneMode === 'local' && localPath) {
-                enqueueTransfer('download', src.fullPath, joinLocal(localPath, src.name, localSep), src.name, src.size, 'error')
-              } else if (src.side === 'remote' && leftPaneMode === 'peer' && activeSession && peerSession) {
-                setRelayConfirm({
-                  sourceSession: activeSession,
-                  targetSession: peerSession,
-                  sourcePath: src.fullPath,
-                  targetPath: joinPosix(peerPath, src.name),
-                  fileName: src.name,
-                  size: src.size,
-                })
-              }
-            }}
-          >
+          <div {...dropProps(leftPaneMode === 'local' ? 'local' : 'peer')}>
             <div className="sftp-pane-head">
               <div className="between">
                 <div className="row" style={{ gap: 6 }}>
@@ -987,8 +837,8 @@ export function SftpView({
                     <button
                       type="button"
                       className="btn btn-sm btn-primary"
-                      disabled={!localSelected || localSelected.type === 'dir' || demoMode}
-                      onClick={handleUploadSelectedLocal}
+                      disabled={!canTransfer(localSelected) || !panes.remote.ready}
+                      onClick={() => transferEntry('local', 'remote', localSelected)}
                     >
                       <Upload size={13} /> 上传
                     </button>
@@ -1023,18 +873,8 @@ export function SftpView({
                     <button
                       type="button"
                       className="btn btn-sm btn-primary"
-                      disabled={!peerSelected || peerSelected.type !== 'file' || !peerSession || !activeSession}
-                      onClick={() => {
-                        if (!peerSelected || !peerSession || !activeSession) return
-                        setRelayConfirm({
-                          sourceSession: peerSession,
-                          targetSession: activeSession,
-                          sourcePath: joinPosix(peerPath, peerSelected.name),
-                          targetPath: joinPosix(remotePath, peerSelected.name),
-                          fileName: peerSelected.name,
-                          size: peerSelected.size,
-                        })
-                      }}
+                      disabled={!canTransfer(peerSelected) || !panes.remote.ready || !panes.peer.ready}
+                      onClick={() => transferEntry('peer', 'remote', peerSelected)}
                     >
                       <ArrowLeftRight size={13} /> 中转到右侧
                     </button>
@@ -1050,9 +890,9 @@ export function SftpView({
                   <input
                     className="input-control mono"
                     style={{ minHeight: 30, padding: '4px 8px', fontSize: 12.5 }}
-                    value={localPath}
-                    onChange={e => setLocalPath(e.target.value)}
-                    onKeyDown={e => e.key === 'Enter' && loadLocal(localPath)}
+                    value={localInput}
+                    onChange={e => setLocalInput(e.target.value)}
+                    onKeyDown={e => e.key === 'Enter' && loadLocal(localInput)}
                   />
                 </div>
               ) : (
@@ -1078,16 +918,7 @@ export function SftpView({
                   {localEntries.map(entry => (
                     <div
                       key={entry.name}
-                      draggable={entry.type === 'file'}
-                      onDragStart={e => {
-                        if (entry.type !== 'file') return
-                        e.dataTransfer.setData('application/x-wyl-file', JSON.stringify({
-                          side: 'local',
-                          name: entry.name,
-                          fullPath: joinLocal(localPath, entry.name, localSep),
-                          size: entry.size,
-                        }))
-                      }}
+                      {...dragProps('local', entry)}
                       className={`sftp-entry ${localSelected?.name === entry.name ? 'selected' : ''}`}
                       onClick={() => setLocalSelected(entry)}
                       onDoubleClick={() => {
@@ -1107,16 +938,7 @@ export function SftpView({
                   {peerEntries.map(entry => (
                     <div
                       key={entry.name}
-                      draggable={entry.type === 'file'}
-                      onDragStart={e => {
-                        if (entry.type !== 'file') return
-                        e.dataTransfer.setData('application/x-wyl-file', JSON.stringify({
-                          side: 'peer',
-                          name: entry.name,
-                          fullPath: joinPosix(peerPath, entry.name),
-                          size: entry.size,
-                        }))
-                      }}
+                      {...dragProps('peer', entry)}
                       className={`sftp-entry ${peerSelected?.name === entry.name ? 'selected' : ''}`}
                       onClick={() => setPeerSelected(entry)}
                       onDoubleClick={() => {
@@ -1136,45 +958,49 @@ export function SftpView({
         )}
 
         {/* Right / Main Pane: Remote SFTP Files */}
-        <div
-          className={`sftp-pane ${dragOverSide === 'right' ? 'drop-highlight' : ''}`}
-          onDragOver={e => { e.preventDefault(); setDragOverSide('right') }}
-          onDragLeave={() => setDragOverSide(null)}
-          onDrop={e => {
-            e.preventDefault()
-            setDragOverSide(null)
-            const payload = e.dataTransfer.getData('application/x-wyl-file')
-            if (!payload) return
-            const src = JSON.parse(payload) as { side: 'local' | 'localB' | 'remote' | 'peer'; name: string; fullPath: string; size: number }
-            if ((src.side === 'local' || src.side === 'localB') && activeSession) {
-              enqueueTransfer('upload', src.fullPath, joinPosix(remotePath, src.name), src.name, src.size, 'error')
-            } else if (src.side === 'peer' && peerSession && activeSession) {
-              setRelayConfirm({
-                sourceSession: peerSession,
-                targetSession: activeSession,
-                sourcePath: src.fullPath,
-                targetPath: joinPosix(remotePath, src.name),
-                fileName: src.name,
-                size: src.size,
-              })
-            }
-          }}
-        >
+        <div {...dropProps('remote')}>
           <div className="sftp-pane-head">
             <div className="between">
               <div className="row" style={{ gap: 8 }}>
                 <b>远端目录 · {activeSession?.title || 'web-01'}</b>
-                <Tag tone="blue">{protocol.toUpperCase()}</Tag>
+                <Tag tone="blue">{mobile || remoteSelected?.type === 'dir' ? 'SFTP' : protocol.toUpperCase()}</Tag>
               </div>
               <div className="row" style={{ gap: 6 }}>
                 <button
                   type="button"
                   className="btn btn-sm btn-primary"
-                  disabled={!remoteSelected || remoteSelected.type === 'dir' || demoMode}
+                  disabled={!canTransfer(remoteSelected) || loading || (desktop && remoteSelected?.type === 'dir' && !localPath)}
                   onClick={handleDownloadSelected}
                 >
                   <Download size={13} /> 下载
                 </button>
+                {mobile && remoteSelected?.type === 'dir' && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={!canTransfer(remoteSelected) || loading || !peerSession}
+                    onClick={() => {
+                      if (!activeSession || !peerSession) return
+                      setRelayDirectory('')
+                      setRelayConfirm({
+                        sourceSession: activeSession, targetSession: peerSession, entry: remoteSelected,
+                        sourcePath: joinPosix(remotePath, remoteSelected.name), targetPath: '',
+                      })
+                    }}
+                  >
+                    <ArrowLeftRight size={13} /> {peerSession ? '中转文件夹' : '中转需连接第二台主机'}
+                  </button>
+                )}
+                {desktop && showPeer && peerSession && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={!canTransfer(remoteSelected) || !panes.remote.ready || !panes.peer.ready}
+                    onClick={() => transferEntry('remote', 'peer', remoteSelected)}
+                  >
+                    <ArrowLeftRight size={13} /> 中转到{leftPaneMode === 'peer' ? '左侧' : '远端 B'}
+                  </button>
+                )}
                 <button
                   type="button"
                   className="btn btn-sm"
@@ -1240,16 +1066,7 @@ export function SftpView({
             {remoteEntries.map(entry => (
               <div
                 key={entry.name}
-                draggable={entry.type === 'file'}
-                onDragStart={e => {
-                  if (entry.type !== 'file') return
-                  e.dataTransfer.setData('application/x-wyl-file', JSON.stringify({
-                    side: 'remote',
-                    name: entry.name,
-                    fullPath: joinPosix(remotePath, entry.name),
-                    size: entry.size,
-                  }))
-                }}
+                {...dragProps('remote', entry)}
                 className={`sftp-entry ${remoteSelected?.name === entry.name ? 'selected' : ''}`}
                 onClick={() => setRemoteSelected(entry)}
                 onDoubleClick={() => {
@@ -1275,28 +1092,18 @@ export function SftpView({
         {/* R08 2x2 Grid Bottom Row: Local Dir B (R09 Local->Local Drag) + Peer Remote Host B */}
         {!isMobile && bridge.isDesktop && layoutMode === 'grid2x2' && (
           <>
-            <div
-              className={`sftp-pane ${dragOverSide === 'localB' ? 'drop-highlight' : ''}`}
-              onDragOver={e => { e.preventDefault(); setDragOverSide('localB') }}
-              onDragLeave={() => setDragOverSide(null)}
-              onDrop={e => {
-                e.preventDefault()
-                setDragOverSide(null)
-                const payload = e.dataTransfer.getData('application/x-wyl-file')
-                if (!payload) return
-                const src = JSON.parse(payload) as { side: 'local' | 'localB' | 'remote' | 'peer'; name: string; fullPath: string; size: number }
-                if (src.side === 'local' && localPathB) {
-                  setLocalTransferModal({ fileName: src.name, fromPath: src.fullPath, toDir: localPathB })
-                } else if (src.side === 'remote' && localPathB) {
-                  enqueueTransfer('download', src.fullPath, joinLocal(localPathB, src.name, localSep), src.name, src.size, 'error')
-                } else if (src.side === 'peer' && peerSession && localPathB) {
-                  enqueueTransfer('download', src.fullPath, joinLocal(localPathB, src.name, localSep), src.name, src.size, 'error', peerSession)
-                }
-              }}
-            >
+            <div {...dropProps('localB')}>
               <div className="sftp-pane-head">
                 <div className="between">
-                  <b>本机目录 B（支持与左上本机互拖）</b>
+                  <b>本机目录 B</b>
+                  <div className="row" style={{ gap: 6 }}>
+                    <button type="button" className="btn btn-sm" disabled={!canTransfer(localSelectedB) || !panes.remote.ready} onClick={() => transferEntry('localB', 'remote', localSelectedB)}>
+                      <Upload size={13} /> 上传至主机
+                    </button>
+                    {peerSession && <button type="button" className="btn btn-sm" disabled={!canTransfer(localSelectedB) || !panes.peer.ready} onClick={() => transferEntry('localB', 'peer', localSelectedB)}>
+                      <Upload size={13} /> 上传至远端 B
+                    </button>}
+                  </div>
                   <button type="button" className="btn btn-sm" onClick={() => loadLocalB(localPathB)} title="刷新本机 B">
                     <RefreshCw size={13} />
                   </button>
@@ -1308,9 +1115,9 @@ export function SftpView({
                   <input
                     className="input-control mono"
                     style={{ minHeight: 30, padding: '4px 8px', fontSize: 12.5 }}
-                    value={localPathB}
-                    onChange={e => setLocalPathB(e.target.value)}
-                    onKeyDown={e => e.key === 'Enter' && loadLocalB(localPathB)}
+                    value={localInputB}
+                    onChange={e => setLocalInputB(e.target.value)}
+                    onKeyDown={e => e.key === 'Enter' && loadLocalB(localInputB)}
                   />
                 </div>
               </div>
@@ -1318,16 +1125,7 @@ export function SftpView({
                 {localEntriesB.map(entry => (
                   <div
                     key={entry.name}
-                    draggable={entry.type === 'file'}
-                    onDragStart={e => {
-                      if (entry.type !== 'file') return
-                      e.dataTransfer.setData('application/x-wyl-file', JSON.stringify({
-                        side: 'localB',
-                        name: entry.name,
-                        fullPath: joinLocal(localPathB, entry.name, localSep),
-                        size: entry.size,
-                      }))
-                    }}
+                    {...dragProps('localB', entry)}
                     className={`sftp-entry ${localSelectedB?.name === entry.name ? 'selected' : ''}`}
                     onClick={() => setLocalSelectedB(entry)}
                     onDoubleClick={() => {
@@ -1343,33 +1141,20 @@ export function SftpView({
               </div>
             </div>
 
-            <div
-              className={`sftp-pane ${dragOverSide === 'peerB' ? 'drop-highlight' : ''}`}
-              onDragOver={e => { e.preventDefault(); setDragOverSide('peerB') }}
-              onDragLeave={() => setDragOverSide(null)}
-              onDrop={e => {
-                e.preventDefault()
-                setDragOverSide(null)
-                const payload = e.dataTransfer.getData('application/x-wyl-file')
-                if (!payload || !peerSession) return
-                const src = JSON.parse(payload) as { side: 'local' | 'localB' | 'remote' | 'peer'; name: string; fullPath: string; size: number }
-                if (src.side === 'local' || src.side === 'localB') {
-                  enqueueTransfer('upload', src.fullPath, joinPosix(peerPath, src.name), src.name, src.size, 'error', peerSession)
-                } else if (src.side === 'remote' && activeSession) {
-                  setRelayConfirm({
-                    sourceSession: activeSession,
-                    targetSession: peerSession,
-                    sourcePath: src.fullPath,
-                    targetPath: joinPosix(peerPath, src.name),
-                    fileName: src.name,
-                    size: src.size,
-                  })
-                }
-              }}
-            >
+            <div {...dropProps('peer')}>
               <div className="sftp-pane-head">
                 <div className="between">
-                  <b>远端目录 B（跨主机中转）</b>
+                  <b>远端目录 B</b>
+                  {peerSession && (
+                    <div className="row" style={{ gap: 6 }}>
+                      <button type="button" className="btn btn-sm" disabled={!canTransfer(peerSelected) || !panes.localB.ready || !panes.peer.ready} onClick={() => transferEntry('peer', 'localB', peerSelected)}>
+                        <Download size={13} /> 下载至本机 B
+                      </button>
+                      <button type="button" className="btn btn-sm" disabled={!canTransfer(peerSelected) || !panes.remote.ready || !panes.peer.ready} onClick={() => transferEntry('peer', 'remote', peerSelected)}>
+                        <ArrowLeftRight size={13} /> 中转到上方
+                      </button>
+                    </div>
+                  )}
                   {sshSessions.filter(s => s.tabId !== activeSession?.tabId).length > 0 ? (
                     <select
                       className="select-control"
@@ -1406,16 +1191,7 @@ export function SftpView({
                   peerEntries.map(entry => (
                     <div
                       key={entry.name}
-                      draggable={entry.type === 'file'}
-                      onDragStart={e => {
-                        if (entry.type !== 'file') return
-                        e.dataTransfer.setData('application/x-wyl-file', JSON.stringify({
-                          side: 'peer',
-                          name: entry.name,
-                          fullPath: joinPosix(peerPath, entry.name),
-                          size: entry.size,
-                        }))
-                      }}
+                      {...dragProps('peer', entry)}
                       className={`sftp-entry ${peerSelected?.name === entry.name ? 'selected' : ''}`}
                       onClick={() => setPeerSelected(entry)}
                       onDoubleClick={() => {
@@ -1440,7 +1216,7 @@ export function SftpView({
           <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
             <b>传输队列与断点续传（{queue.length}）</b>
             {activeQueueCount > 0 && <Tag tone="blue">{activeQueueCount} 个活动任务</Tag>}
-            <span className="dim" style={{ fontSize: 12 }}>有效速率已剔除暂停与续传前缀（R38），网络波动支持最多 2 次自动续传（R11）</span>
+            <span className="dim" style={{ fontSize: 12 }}>{mobile ? '文件夹在当前文件传完后暂停，续传时跳过已完成的文件。' : '速率按实际传输字节计算，网络中断后最多自动续传两次。'}</span>
           </div>
           <div className="row" style={{ gap: 8 }}>
             <label className="row dim" style={{ gap: 5, fontSize: 12 }}>
@@ -1455,60 +1231,77 @@ export function SftpView({
               </select>
             </label>
             {queue.some(q => q.status === 'done' || q.status === 'cancelled') && (
-              <button type="button" className="btn btn-sm" onClick={() => setQueue(prev => prev.filter(q => q.status === 'queued' || q.status === 'running' || q.status === 'paused' || q.status === 'failed'))}>
+              <button type="button" className="btn btn-sm" onClick={clearFinished}>
                 清理已完成
               </button>
             )}
           </div>
         </div>
         {queue.length === 0 ? (
-          <div className="dim" style={{ fontSize: 12.5 }}>暂无传输记录。拖拽或点击上传/下载后，可在此暂停、断点续传、放弃断点或切换协议重试。</div>
+          <div className="dim" style={{ fontSize: 12.5 }}>暂无传输记录。上传、下载或中转后，可在这里查看进度。</div>
         ) : (
           <div className="stack-sm">
             {queue.map(item => {
-              const pct = item.totalBytes > 0 ? Math.min(100, Math.round((item.doneBytes / item.totalBytes) * 100)) : item.status === 'done' ? 100 : 0
+              const pct = progressPercent(item)
+              const scanning = item.status === 'running' && item.phase === 'scan'
+              const resumable = !mobile || item.isDirectory
               return (
-                <div key={item.id} className="list-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 6 }}>
+                <div key={item.id} className="list-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 6, overflowWrap: 'anywhere' }}>
                   <div className="between">
                     <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
                       <Tag tone={item.direction === 'upload' ? 'blue' : item.direction === 'relay' ? 'purple' : 'green'}>
-                        {item.direction === 'upload' ? '上传' : item.direction === 'relay' ? '中转' : '下载'} · {item.protocol.toUpperCase()}
+                        {directionLabel[item.direction]}{item.direction !== 'copy' && ` · ${item.protocol.toUpperCase()}`}
                       </Tag>
+                      {item.isDirectory && <Folder size={15} className="amber" />}
                       <b>{item.fileName}</b>
                       <span className="dim" style={{ fontSize: 12 }}>{item.hostName}</span>
                       {item.status === 'queued' && <Tag tone="gray">排队等待中</Tag>}
-                      {item.status === 'running' && <Tag tone="blue">{pct}% · {formatRate(item.speedBps)} · 剩余 {formatEta(item.etaSec)}</Tag>}
+                      {scanning && <Tag tone="blue">正在扫描文件夹</Tag>}
+                      {item.status === 'running' && !scanning && <Tag tone="blue">{pct}% · {formatRate(item.speedBps)} · 剩余 {formatEta(item.etaSec)}</Tag>}
+                      {item.status === 'stopping' && <Tag tone="amber">正在停止…</Tag>}
+                      {item.status === 'conflict' && <Tag tone="amber">等待处理同名冲突</Tag>}
                       {item.status === 'paused' && <Tag tone="amber">已暂停 ({pct}%)</Tag>}
                       {item.status === 'done' && <Tag tone="green">已完成{item.sha256 ? ` · SHA-256 ${item.sha256.slice(0, 10)}…` : ''}</Tag>}
                       {item.status === 'failed' && <Tag tone="red">失败</Tag>}
                       {item.status === 'cancelled' && <Tag tone="gray">已取消</Tag>}
                     </div>
                     <div className="row" style={{ gap: 6 }}>
-                      {item.status === 'running' && (
-                        <>
-                          <button type="button" className="btn btn-sm" onClick={() => void pauseQueueItem(item)}>
-                            <Pause size={12} /> 暂停
-                          </button>
-                          <button type="button" className="btn btn-sm btn-danger" onClick={() => void cancelQueueItem(item)}>
-                            <XCircle size={12} /> 取消
-                          </button>
-                        </>
+                      {item.status === 'running' && resumable && (
+                        <button type="button" className="btn btn-sm" onClick={() => void stop(item, 'pause')}>
+                          <Pause size={12} /> 暂停
+                        </button>
                       )}
                       {(item.status === 'paused' || item.status === 'failed') && (
                         <>
-                          <button type="button" className="btn btn-sm btn-primary" onClick={() => void executeQueuedTransfer(item, 'resume', 'sftp')}>
-                            <Play size={12} /> {item.protocol === 'scp' ? '改用 SFTP 续传' : '断点续传'}
+                          <button type="button" className="btn btn-sm btn-primary" onClick={() => requeue(item, resumable ? 'resume' : 'error')}>
+                            <Play size={12} /> {resumable ? item.protocol === 'scp' ? '改用 SFTP 续传' : '断点续传' : '重试'}
                           </button>
-                          <button type="button" className="btn btn-sm" onClick={() => void executeQueuedTransfer(item, 'discard', item.protocol)}>
-                            <RotateCw size={12} /> 放弃断点重传
-                          </button>
+                          {resumable && (
+                            <button type="button" className="btn btn-sm" onClick={() => void stop(item, 'restart')}>
+                              <RotateCw size={12} /> 放弃断点重传
+                            </button>
+                          )}
                         </>
+                      )}
+                      {(item.status === 'queued' || (resumable && ['running', 'paused', 'failed'].includes(item.status))) && (
+                        <button type="button" className="btn btn-sm btn-danger" onClick={() => void stop(item, 'cancel')}>
+                          <XCircle size={12} /> 取消
+                        </button>
                       )}
                     </div>
                   </div>
                   <ProgressBar value={pct} tone={item.status === 'failed' ? 'red' : item.status === 'done' ? 'green' : 'blue'} />
+                  {item.isDirectory && (
+                    <div className="row" style={{ gap: 8, fontSize: 12 }}>
+                      <span>{scanning ? `已发现 ${item.filesTotal} 项` : `已处理 ${item.filesDone} / ${item.filesTotal} 项`}</span>
+                      {item.skipped > 0 && <Tag tone="amber">已跳过 {item.skipped} 项</Tag>}
+                      {item.currentFile && item.status !== 'cancelled' && <span className="mono dim">{item.currentFile}</span>}
+                    </div>
+                  )}
                   <div className="between" style={{ fontSize: 11.5 }}>
-                    <span className="mono dim">{item.sourcePath} → {item.targetPath}</span>
+                    <span className="mono dim">
+                      {mobile && item.isDirectory && !item.sourceSessionTabId ? item.fileName : item.sourcePath} → {mobile && item.isDirectory && !item.targetSessionTabId ? '所选本机文件夹' : item.targetPath}
+                    </span>
                     <span className="mono dim">{formatBytes(item.doneBytes)} / {formatBytes(item.totalBytes)}</span>
                   </div>
                   {item.error && <div className="red" style={{ fontSize: 12 }}>{item.error}</div>}
@@ -1522,8 +1315,8 @@ export function SftpView({
       {/* R09 Remote-to-Remote Relay Confirmation Modal */}
       {relayConfirm && (
         <Modal
-          title="远端到远端文件传输（经本机中转）"
-          subtitle="R09：数据将先从源主机下载到本机临时目录，再校验并上传至目标主机"
+          title={relayConfirm.entry.type === 'dir' ? '跨主机中转文件夹' : '远端到远端文件传输（经本机中转）'}
+          subtitle={relayConfirm.entry.type === 'dir' ? '会传输整个文件夹及其子目录，请核对源主机与目标位置。' : '先下载到本机临时目录，再校验并上传至目标主机。'}
           onClose={() => setRelayConfirm(null)}
           footer={
             <>
@@ -1531,10 +1324,10 @@ export function SftpView({
               <button
                 type="button"
                 className="btn btn-primary"
+                disabled={!relayConfirm.targetSession || (mobile && !relayDirectory.trim().startsWith('/'))}
                 onClick={() => {
-                  const r = relayConfirm
                   setRelayConfirm(null)
-                  enqueueTransfer('relay', r.sourcePath, r.targetPath, r.fileName, r.size, 'error', r.sourceSession, r.targetSession)
+                  enqueueTransfer({ ...relayConfirm, targetPath: relayTarget })
                 }}
               >
                 <ArrowLeftRight size={14} /> 确认开始中转传输
@@ -1542,19 +1335,40 @@ export function SftpView({
             </>
           }
         >
+          {mobile && (
+            <>
+              <label className="field">
+                <span className="field-label">目标主机</span>
+                <select className="select-control" value={relayConfirm.targetSession?.tabId || ''} onChange={e => {
+                  setRelayConfirm({ ...relayConfirm, targetSession: sshSessions.find(s => s.tabId === e.target.value) })
+                  setRelayDirectory('')
+                }}>
+                  {sshSessions.filter(s => s.tabId !== relayConfirm.sourceSession?.tabId).map(s => (
+                    <option key={s.tabId} value={s.tabId}>{s.title}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="field">
+                <span className="field-label">目标主机上的父目录</span>
+                <input className="input-control mono" placeholder="例如 /srv/backups" value={relayDirectory} onChange={e => setRelayDirectory(e.target.value)} />
+              </label>
+            </>
+          )}
           <Notice tone="amber">
-            <div>该操作会消耗<b>本机网络带宽</b>及约 <b>{formatBytes(relayConfirm.size)}</b> 的本机临时磁盘空间，完成后自动清理临时文件。</div>
-            <div className="mono" style={{ marginTop: 8, fontSize: 12 }}>
-              源：{relayConfirm.sourceSession.title}:{relayConfirm.sourcePath}
+            {relayConfirm.entry.type === 'dir'
+              ? <div>{mobile ? '中转通过本机私有缓存逐个传输文件。' : '文件数据通过本机内存中转，逐个校验。'}请保持两个会话连接。</div>
+              : <div>会占用约 <b>{formatBytes(relayConfirm.entry.size)}</b> 本机临时磁盘空间，完成后自动清理临时文件。</div>}
+            <div className="mono" style={{ marginTop: 8, fontSize: 12, overflowWrap: 'anywhere' }}>
+              源：{relayConfirm.sourceSession?.title}:{relayConfirm.sourcePath}
               <br />
-              目标：{relayConfirm.targetSession.title}:{relayConfirm.targetPath}
+              目标：{relayConfirm.targetSession?.title}:{mobile && !relayDirectory.trim() ? '请选择目标目录' : relayTarget}
             </div>
           </Notice>
         </Modal>
       )}
 
       {/* R13 Remote Text Editor Modal (UI-D15 / D16) */}
-      {editor && (
+      {editor && editor.runtimeId === activeSession?.runtimeId && (
         <Modal
           title={`远端文件编辑 · ${editor.name}`}
           subtitle={`${activeSession?.title || 'web-01'}:${editor.path} · 共 ${editor.text.split('\n').length} 行${editor.text !== editor.originalText ? '（未保存修改）' : ''}`}
@@ -1724,7 +1538,9 @@ export function SftpView({
                     const size = preview.size
                     const rPath = preview.path
                     setPreview(null)
-                    if (localPath) enqueueTransfer('download', rPath, joinLocal(localPath, name, localSep), name, size, 'error')
+                    if (localPath && activeSession && !(localSep === '\\' && name.includes('\\'))) {
+                      enqueueTransfer({ sourceSession: activeSession, sourcePath: rPath, targetPath: joinLocal(localPath, name, localSep), entry: { name, type: 'file', size } })
+                    }
                   }}
                 >
                   <Download size={14} /> 下载到本地
@@ -1768,8 +1584,8 @@ export function SftpView({
       {/* R09 Local-to-Local Copy / Move Modal */}
       {localTransferModal && (
         <Modal
-          title="本机文件拖拽操作（本地 → 本地）"
-          subtitle={`文件：${localTransferModal.fileName}`}
+          title={localTransferModal.entry.type === 'dir' ? '复制本机文件夹' : '复制或移动本机文件'}
+          subtitle={localTransferModal.entry.name}
           onClose={() => setLocalTransferModal(null)}
           footer={
             <>
@@ -1777,17 +1593,19 @@ export function SftpView({
               <button type="button" className="btn" onClick={() => void handleLocalDragAction('copy')}>
                 <Copy size={14} /> 复制到目标目录
               </button>
-              <button type="button" className="btn btn-primary" onClick={() => void handleLocalDragAction('move')}>
-                <MoveRight size={14} /> 移动到目标目录
-              </button>
+              {localTransferModal.entry.type === 'file' && (
+                <button type="button" className="btn btn-primary" onClick={() => void handleLocalDragAction('move')}>
+                  <MoveRight size={14} /> 移动到目标目录
+                </button>
+              )}
             </>
           }
         >
           <Notice tone="blue">
             <div className="mono" style={{ fontSize: 12 }}>
-              源：{localTransferModal.fromPath}
+              源：{localTransferModal.sourcePath}
               <br />
-              目标目录：{localTransferModal.toDir}
+              目标：{localTransferModal.targetPath}
             </div>
           </Notice>
         </Modal>
@@ -1867,53 +1685,34 @@ export function SftpView({
 
       {conflictModal && (
         <Modal
-          title="同名文件冲突"
-          subtitle="检测到目标位置已存在同名文件，已阻止静默覆盖"
-          onClose={() => setConflictModal(null)}
+          title={conflictModal.isDirectory ? '同名文件夹冲突' : '同名文件冲突'}
+          subtitle={`${conflictModal.hostName} · ${directionLabel[conflictModal.direction]} ${conflictModal.fileName}`}
+          onClose={() => void stop(conflictModal, 'cancel')}
           footer={
-            <>
-              <button type="button" className="btn" onClick={() => setConflictModal(null)}>跳过 / 取消</button>
-              <button
-                type="button"
-                className="btn"
-                onClick={() => {
-                  const c = conflictModal
-                  setConflictModal(null)
-                  const srcS = sshSessions.find(s => s.tabId === c.sourceSessionId) || activeSession
-                  const dstS = sshSessions.find(s => s.tabId === c.targetSessionId)
-                  if (c.direction === 'upload') enqueueTransfer('upload', c.localFile, c.remoteFile, c.fileName, 0, 'rename', srcS)
-                  else if (c.direction === 'download') enqueueTransfer('download', c.remoteFile, c.localFile, c.fileName, 0, 'rename', srcS)
-                  else enqueueTransfer('relay', c.remoteFile, c.localFile, c.fileName, 0, 'rename', srcS, dstS)
-                }}
-              >
-                保留两者（另存为）
+            <div className="row" style={{ gap: 8, justifyContent: 'flex-end' }}>
+              <button type="button" className="btn" onClick={() => void stop(conflictModal, 'cancel')}>取消</button>
+              <button type="button" className="btn" onClick={() => requeue(conflictModal, 'rename')}>
+                {conflictModal.isDirectory ? '自动重命名文件夹' : '保留两者（另存为）'}
               </button>
-              <button
-                type="button"
-                className="btn btn-danger"
-                onClick={() => {
-                  const c = conflictModal
-                  setConflictModal(null)
-                  const srcS = sshSessions.find(s => s.tabId === c.sourceSessionId) || activeSession
-                  const dstS = sshSessions.find(s => s.tabId === c.targetSessionId)
-                  if (c.direction === 'upload') enqueueTransfer('upload', c.localFile, c.remoteFile, c.fileName, 0, 'overwrite', srcS)
-                  else if (c.direction === 'download') enqueueTransfer('download', c.remoteFile, c.localFile, c.fileName, 0, 'overwrite', srcS)
-                  else enqueueTransfer('relay', c.remoteFile, c.localFile, c.fileName, 0, 'overwrite', srcS, dstS)
-                }}
-              >
-                校验后替换原文件
+              {conflictModal.isDirectory && (
+                <button type="button" className="btn btn-primary" onClick={() => requeue(conflictModal, 'skip')}>合并并跳过同名文件</button>
+              )}
+              <button type="button" className="btn btn-danger" onClick={() => requeue(conflictModal, 'overwrite')}>
+                {conflictModal.isDirectory ? '合并并覆盖同名文件' : '校验后替换原文件'}
               </button>
-            </>
+            </div>
           }
         >
           <Notice tone="amber">
-            <div>目标路径已存在同名文件：</div>
+            <div>目标位置已有同名项目</div>
             <div className="mono" style={{ marginTop: 6, wordBreak: 'break-all' }}>
-              {conflictModal.direction === 'upload'
-                ? `${activeSession?.title}:${conflictModal.remoteFile}`
-                : conflictModal.localFile}
+              {mobile && conflictModal.isDirectory && !conflictModal.targetSessionTabId ? conflictModal.fileName : conflictModal.targetPath}
             </div>
-            <div style={{ marginTop: 6 }}>选择「校验后替换」会先上传到临时文件并完成 SHA-256 核对后再原子替换。</div>
+            <div style={{ marginTop: 6 }}>
+              {conflictModal.isDirectory
+                ? '自动重命名会保留两份文件夹。合并时仅处理同名文件，保留目标文件夹中其他内容。'
+                : '选择替换会先写入临时文件并完成 SHA-256 校验。'}
+            </div>
           </Notice>
         </Modal>
       )}

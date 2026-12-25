@@ -91,7 +91,7 @@ export class DocumentBridge {
       while (true) {
         const n = fileIo.readSync(src.fd, buf);
         if (n <= 0) break;
-        fileIo.writeSync(dst.fd, buf, { length: n });
+        if (fileIo.writeSync(dst.fd, buf, { length: n }) !== n) throw new Error('文件未完整保存');
       }
       return true;
     } finally {

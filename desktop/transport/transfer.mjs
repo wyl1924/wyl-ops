@@ -8,12 +8,16 @@ export const localFiles = {
   async stat(path) {
     try {
       const st = await lstat(path)
-      return { regular: st.isFile(), size: st.size, mtime: st.mtimeMs }
+      return {
+        regular: st.isFile(), size: st.size, mtime: st.mtimeMs,
+        type: st.isDirectory() ? 'dir' : st.isFile() ? 'file' : 'link',
+      }
     } catch (error) {
       if (error.code === 'ENOENT') return null
       throw error
     }
   },
+  mkdir: path => mkdir(path, { mode: 0o700 }),
   async file(path, mode) {
     const rw = mode === 'read' ? constants.O_RDONLY : constants.O_RDWR
     const create = mode === 'create' ? constants.O_CREAT | constants.O_EXCL : 0
@@ -48,7 +52,7 @@ function regular(info) {
   return info
 }
 
-async function saveCheckpoint(path, data) {
+export async function saveCheckpoint(path, data) {
   const tmp = path + '.' + randomUUID()
   try {
     await writeFile(tmp, JSON.stringify(data), { flag: 'wx', mode: 0o600 })
@@ -127,13 +131,18 @@ export async function transferBetween(source, destination, from, requested, name
     if (conflict === 'discard') {
       if (previous) {
         const staging = names.join(names.dirname(requested), previous.part)
-        if (await destination.stat(staging)) await destination.remove(staging, false)
+        if (!options.metadataOnly && await destination.stat(staging)) await destination.remove(staging, false)
         await rm(metadata, { force: true })
       }
       return
     }
     const initial = regular(await source.stat(from))
     const total = initial.size
+    const expected = options.expected
+    if (expected && (total !== expected.size ||
+      (source === localFiles ? Math.floor(initial.mtime / 1000) : initial.mtime) !== expected.mtime)) {
+      throw new Error('扫描后源文件已改变，请重新传输')
+    }
     if (previous && !options.autoResume && conflict !== 'resume') throw new Error('有未完成的传输，请选择续传')
     if (previous && (previous.total !== total || previous.mtime !== initial.mtime)) {
       throw new Error('源文件已改变，无法续传')
