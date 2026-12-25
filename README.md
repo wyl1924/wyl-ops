@@ -30,7 +30,17 @@ Mac 上点左上角的苹果菜单，打开「关于本机」，就能看到芯�
 
 [v1.0.0 发布说明](https://github.com/wyl1924/wyl-ops/releases/tag/v1.0.0) · [全部文件的 SHA-256 校验值](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/SHA256SUMS.txt) · [下载源码](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-source.zip)
 
-Mac 版仅做了本地签名，未经 Apple 公证。Windows 版没有代码签名证书。首次打开时系统可能会提示无法验证开发者。
+Windows 版没有代码签名证书，首次打开时系统可能会提示无法验证开发者。
+
+### Mac 首次打开时提示「Apple 无法验证」
+
+Mac 版仅做了本地签名，未经 Apple 公证。如果首次打开 WYL Ops 时看到「Apple 无法验证」的提示，**请先确认安装包来源可信且未被篡改**，再按以下步骤操作。
+
+1. 点击弹窗中的「完成」。
+2. 打开「系统设置」→「隐私与安全性」，向下滚动到「安全性」。
+3. 找到 WYL Ops，点击「仍要打开」。如果系统再次询问，点击「打开」。
+
+详见 [Apple 官方说明](https://support.apple.com/zh-cn/102445)。
 
 ## 平台差异
 

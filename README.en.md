@@ -30,7 +30,17 @@ To check which Mac you have, open the Apple menu and choose **About This Mac**. 
 
 [v1.0.0 release notes](https://github.com/wyl1924/wyl-ops/releases/tag/v1.0.0) · [SHA-256 checksums for all files](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/SHA256SUMS.txt) · [Source ZIP](https://github.com/wyl1924/wyl-ops/releases/download/v1.0.0/WYL-Ops-1.0.0-source.zip)
 
-The Mac builds have ad hoc signatures and have not been notarized by Apple. The Windows installer is unsigned. Your system may warn that it cannot verify the publisher.
+The Windows installer is unsigned. Windows may warn that it cannot verify the publisher.
+
+### If macOS cannot verify WYL Ops on first launch
+
+The Mac builds have ad hoc signatures and have not been notarized by Apple. If macOS says Apple cannot verify WYL Ops, **first confirm that you trust the source and that the download has not been tampered with**.
+
+1. Click **Done** in the alert.
+2. Open **System Settings** → **Privacy & Security** and scroll down to **Security**.
+3. Find WYL Ops and click **Open Anyway**. If prompted again, click **Open**.
+
+See [Apple’s guide to safely opening apps on your Mac](https://support.apple.com/en-us/102445).
 
 ## Platform support
 
